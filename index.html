@@ -90,12 +90,18 @@
          =================================================================== -->
     <section id="tab-decks" class="tab-panel">
       <div class="deck-toolbar" style="margin-bottom:14px;">
-        <div id="deckRankSwitcher" class="seg">
-          <button type="button" class="seg-btn active" data-rank="0">最佳 #1</button>
-          <button type="button" class="seg-btn" data-rank="1">備選 #2</button>
-          <button type="button" class="seg-btn" data-rank="2">備選 #3</button>
-          <button type="button" class="seg-btn" data-rank="3">備選 #4</button>
-          <button type="button" class="seg-btn" data-rank="dual">族譜左右互補 A+B</button>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div id="deckRankSwitcher" class="seg">
+            <button type="button" class="seg-btn active" data-rank="0">最佳 #1</button>
+            <button type="button" class="seg-btn" data-rank="1">備選 #2</button>
+            <button type="button" class="seg-btn" data-rank="2">備選 #3</button>
+            <button type="button" class="seg-btn" data-rank="3">備選 #4</button>
+            <button type="button" class="seg-btn" data-rank="dual">族譜左右互補 A+B</button>
+          </div>
+          <div id="algoModeSwitcher" class="seg" title="切換 0-Token 最佳化演算法目標">
+            <button type="button" class="seg-btn active-emerald" data-algo="expected" title="考量靈感機率、提示池稀釋、SP預算與金技雙倍白因子率的實戰期望值模型">白因子期望 (v2)</button>
+            <button type="button" class="seg-btn" data-algo="coverage" title="全卡池 Exact Branch-and-Bound 全域最優覆蓋求解（保證無剪枝損失）">精確廣度 (B&amp;B)</button>
+          </div>
         </div>
         <div id="calcMetaText" class="tabular" style="font-size:12px; color:var(--text-3);">--</div>
       </div>
@@ -281,6 +287,7 @@
               <option value="cross_late">下坡：橫跨終盤起點</option>
               <option value="late_early">下坡：終盤前段</option>
               <option value="mid">下坡：純中盤</option>
+              <option value="early">下坡：序盤開局</option>
               <option value="none">下坡：無</option>
             </select>
             <select id="uphillSelect" class="select">
@@ -297,7 +304,15 @@
               <option value="final_corner">終盤起點：最終彎道入口</option>
               <option value="straight">終盤起點：直線</option>
             </select>
-            <input id="lateDelayInput" class="input tabular" type="number" min="0" max="600" value="25" placeholder="離最終彎道距離(m)" />
+            <input id="lateDelayInput" class="input tabular" type="number" min="0" max="600" value="62" placeholder="離最終彎道距離(m)" />
+          </div>
+          <div style="display:flex; gap:16px; margin-top:10px; font-size:12.5px; color:var(--text-2);">
+            <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+              <input id="nightCheck" type="checkbox" /> 夜間賽（夜間賽○有效）
+            </label>
+            <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+              <input id="straightCourseCheck" type="checkbox" /> 純直線賽道（如新潟1000m）
+            </label>
           </div>
         </div>
       </div>

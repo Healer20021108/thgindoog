@@ -44,6 +44,7 @@
     useBox: false,
     allowBorrow: true,
     allowSR: true,
+    objectiveMode: 'expected', // 'expected' (v2 probabilistic) | 'coverage' (exact B&B)
     pinnedSkills: [],
     activeTab: 'decks',        // decks | box | doctor | explorer
     activeDeckRank: '0',       // '0' | '1' | '2' | '3' | 'dual'
@@ -93,7 +94,8 @@
       if (typeof s.useBox === 'boolean' && ownedCardIds.size > 0) state.useBox = s.useBox;
       if (typeof s.allowBorrow === 'boolean') state.allowBorrow = s.allowBorrow;
       if (typeof s.allowSR === 'boolean') state.allowSR = s.allowSR;
-      if (s.friendCardId !== undefined) state.friendCardId = s.friendCardId;
+      if (s.objectiveMode === 'expected' || s.objectiveMode === 'coverage') state.objectiveMode = s.objectiveMode;
+      if (s.friendCardId !== undefined) state.friendCardId = String(s.friendCardId || '');
     } catch {}
   }
   function saveStoredSettings() {
@@ -102,9 +104,30 @@
         useBox: state.useBox,
         allowBorrow: state.allowBorrow,
         allowSR: state.allowSR,
+        objectiveMode: state.objectiveMode,
         friendCardId: state.friendCardId,
       }));
     } catch {}
+  }
+
+  /**
+   * 強制保證卡庫、無此卡、固定友人與體檢卡槽在載入／匯入／更新資料後完全一致合法
+   */
+  function reconcileStoredState() {
+    ownedCardIds = new Set(Array.from(ownedCardIds).filter(id => db.cardById.has(id)));
+    missingCardIds = new Set(Array.from(missingCardIds).filter(id => db.cardById.has(id) && !ownedCardIds.has(id)));
+    if (state.useBox && ownedCardIds.size === 0) state.useBox = false;
+    if (state.friendCardId) {
+      const fc = db.cardById.get(state.friendCardId);
+      if (!fc || (fc.type !== '友人' && fc.type !== '團隊') || missingCardIds.has(state.friendCardId)) {
+        state.friendCardId = '';
+      }
+    }
+    state.doctorSlotIds = state.doctorSlotIds.slice(0, 6).map(id => (id && db.cardById.has(id) ? id : ''));
+    while (state.doctorSlotIds.length < 6) state.doctorSlotIds.push('');
+    saveStoredBox();
+    saveStoredMissing();
+    saveStoredSettings();
   }
 
   function showToast(msg) {
@@ -122,8 +145,23 @@
   }
 
   // =========================================================================
-  // Core Pure-Formula Recalculation
+  // Core Pure-Formula Recalculation (with smart on-demand Doctor & Dual)
   // =========================================================================
+  function getOptOptions() {
+    return {
+      friendCardId: state.friendCardId || null,
+      excludeCharaNames: state.excludeCharaNames,
+      excludeCardIds: Array.from(missingCardIds),
+      useBox: state.useBox,
+      ownedCardIds: Array.from(ownedCardIds),
+      allowBorrow: state.allowBorrow,
+      allowSR: state.allowSR,
+      objectiveMode: state.objectiveMode,
+      pinnedSkills: state.pinnedSkills,
+      topN: 4,
+    };
+  }
+
   function recalculate() {
     const t0 = performance.now();
     const config = {
@@ -133,18 +171,7 @@
     };
     const skillEval = E.evaluateAllSkills(db, state.track, config);
     const cardEvals = E.evaluateAllCards(db, skillEval, config);
-
-    const optOptions = {
-      friendCardId: state.friendCardId || null,
-      excludeCharaNames: state.excludeCharaNames,
-      excludeCardIds: Array.from(missingCardIds),
-      useBox: state.useBox,
-      ownedCardIds: Array.from(ownedCardIds),
-      allowBorrow: state.allowBorrow,
-      allowSR: state.allowSR,
-      pinnedSkills: state.pinnedSkills,
-      topN: 4,
-    };
+    const optOptions = getOptOptions();
 
     const singleRes = E.findBestDecks(cardEvals, skillEval, optOptions);
     const dualRes = state.activeDeckRank === 'dual'
@@ -154,7 +181,9 @@
           rightExclude: state.dualRight,
         })
       : null;
-    const doctorRes = E.diagnoseDeck(state.doctorSlotIds, cardEvals, skillEval, optOptions);
+    const doctorRes = state.activeTab === 'doctor'
+      ? E.diagnoseDeck(state.doctorSlotIds, cardEvals, skillEval, optOptions)
+      : null;
     const elapsedMs = Math.max(1, Math.round(performance.now() - t0));
 
     if (!state.selectedSkillName || !skillEval.scoreMap.has(state.selectedSkillName)) {
@@ -165,11 +194,34 @@
     renderAll();
   }
 
+  function ensureDoctorCalc() {
+    if (!latestCalc) return;
+    if (!latestCalc.doctorRes) {
+      latestCalc.doctorRes = E.diagnoseDeck(
+        state.doctorSlotIds, latestCalc.cardEvals, latestCalc.skillEval, getOptOptions()
+      );
+    }
+  }
+
+  function ensureDualCalc() {
+    if (!latestCalc) return;
+    if (!latestCalc.dualRes) {
+      const t0 = performance.now();
+      latestCalc.dualRes = E.findComplementaryDecks(latestCalc.cardEvals, latestCalc.skillEval, {
+        ...getOptOptions(),
+        leftExclude: state.dualLeft,
+        rightExclude: state.dualRight,
+      });
+      latestCalc.elapsedMs = Math.max(1, Math.round(performance.now() - t0));
+    }
+  }
+
   // =========================================================================
   // Init & Event Wiring
   // =========================================================================
   function init() {
     loadStoredSettings();
+    reconcileStoredState();
 
     // Populate modals & dropdowns
     renderPresetGrid();
@@ -237,20 +289,41 @@
       });
     });
 
-    // Deck Rank Switcher (#1 / #2 / #3 / #4 / Dual)
+    // Deck Rank Switcher (#1 / #2 / #3 / #4 / Dual) — cached switch when not dual!
     document.querySelectorAll('#deckRankSwitcher .seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         state.activeDeckRank = btn.dataset.rank;
         document.querySelectorAll('#deckRankSwitcher .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
         document.getElementById('dualControls').classList.toggle('hidden', state.activeDeckRank !== 'dual');
+        if (state.activeDeckRank === 'dual') ensureDualCalc();
+        renderAll();
+      });
+    });
+
+    // Algorithm Mode Switcher (v2 Expected White Sparks vs Exact Full-Pool B&B)
+    document.querySelectorAll('#algoModeSwitcher .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.objectiveMode = btn.dataset.algo;
+        saveStoredSettings();
+        syncQuickControls();
         recalculate();
       });
     });
 
-    document.getElementById('dualLeftSelect').addEventListener('change', (ev) => { state.dualLeft = ev.target.value; recalculate(); });
-    document.getElementById('dualRightSelect').addEventListener('change', (ev) => { state.dualRight = ev.target.value; recalculate(); });
+    document.getElementById('dualLeftSelect').addEventListener('change', (ev) => {
+      state.dualLeft = ev.target.value;
+      if (latestCalc) latestCalc.dualRes = null;
+      ensureDualCalc();
+      renderAll();
+    });
+    document.getElementById('dualRightSelect').addEventListener('change', (ev) => {
+      state.dualRight = ev.target.value;
+      if (latestCalc) latestCalc.dualRes = null;
+      ensureDualCalc();
+      renderAll();
+    });
 
-    // Custom track inputs inside Track Modal
+    // Custom track inputs inside Track Modal (clears preset geometry so engine synthesizes fresh intervals)
     const trackFields = [
       ['trackSelect', 'trackId', Number],
       ['distanceInput', 'distance', Number],
@@ -267,7 +340,8 @@
     for (const [id, key, cast] of trackFields) {
       document.getElementById(id).addEventListener('change', (ev) => {
         state.presetKey = 'custom';
-        state.track[key] = cast(ev.target.value);
+        state.track = { ...state.track, [key]: cast(ev.target.value), geometry: null };
+        delete state.track.isDirtGrade;
         if (key === 'distance' || key === 'lateToFinalCorner') {
           const lateStart = Math.round(state.track.distance * 2 / 3);
           state.track.finalCornerRemain = Math.max(0, state.track.distance - (lateStart + (state.track.lateToFinalCorner || 0)));
@@ -276,6 +350,18 @@
         recalculate();
       });
     }
+    ['nightCheck', 'straightCourseCheck'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('change', (ev) => {
+        state.presetKey = 'custom';
+        const field = id === 'nightCheck' ? 'isNight' : 'isStraightCourse';
+        state.track = { ...state.track, [field]: ev.target.checked };
+        if (field === 'isStraightCourse') state.track.geometry = null;
+        renderPresetGrid();
+        recalculate();
+      });
+    });
 
     // Condition modal events
     document.getElementById('friendSelect').addEventListener('change', (ev) => {
@@ -398,12 +484,13 @@
         try {
           const obj = JSON.parse(r.result);
           const ids = Array.isArray(obj) ? obj : (obj.ownedCardIds || []);
-          ownedCardIds = new Set(ids.filter(id => db.cardById.has(id)));
+          ownedCardIds = new Set(ids.map(String).filter(id => db.cardById.has(id)));
           if (!Array.isArray(obj) && Array.isArray(obj.missingCardIds)) {
-            missingCardIds = new Set(obj.missingCardIds.filter(id => db.cardById.has(id) && !ownedCardIds.has(id)));
-            saveStoredMissing();
+            missingCardIds = new Set(obj.missingCardIds.map(String).filter(id => db.cardById.has(id) && !ownedCardIds.has(id)));
           }
-          saveStoredBox();
+          reconcileStoredState();
+          populateFriendDropdown();
+          syncQuickControls();
           recalculate();
           showToast(`成功匯入 ${ownedCardIds.size} 張支援卡${missingCardIds.size ? `（含 ${missingCardIds.size} 張無此卡記錄）` : ''}`);
         } catch { showToast('JSON 格式錯誤'); }
@@ -420,7 +507,9 @@
     });
     document.getElementById('loadBestToDoctorBtn').addEventListener('click', () => {
       if (latestCalc && latestCalc.singleRes.decks[0]) {
-        state.doctorSlotIds = latestCalc.singleRes.decks[0].cards.map(x => x.card.id);
+        const ids = latestCalc.singleRes.decks[0].cards.map(x => x.card.id);
+        while (ids.length < 6) ids.push('');
+        state.doctorSlotIds = ids.slice(0, 6);
         recalculate();
       }
     });
@@ -517,8 +606,14 @@
       .filter(c => (c.type === '友人' || c.type === '團隊') && c.rarity === 'SSR')
       .sort((a, b) => (b.twDate || '').localeCompare(a.twDate || ''));
     sel.innerHTML = `<option value="">不綁定（6 張自由格）</option>` +
-      friends.map(c => `<option value="${esc(c.id)}">${esc(c.name)} [${esc(c.title)}]</option>`).join('');
-    sel.value = friends.some(c => c.id === state.friendCardId) ? state.friendCardId : '';
+      friends.map(c => {
+        const isMiss = missingCardIds.has(c.id);
+        return `<option value="${esc(c.id)}" ${isMiss ? 'disabled' : ''}>${esc(c.name)} [${esc(c.title)}]${isMiss ? '（已標無此卡）' : ''}</option>`;
+      }).join('');
+    if (!friends.some(c => c.id === state.friendCardId && !missingCardIds.has(c.id))) {
+      state.friendCardId = '';
+    }
+    sel.value = state.friendCardId;
   }
 
   function populateCharaDropdowns() {
@@ -543,12 +638,17 @@
     document.getElementById('uphillSelect').value = t.uphillZone;
     document.getElementById('lateZoneSelect').value = t.lateStartZone;
     document.getElementById('lateDelayInput').value = String(t.lateToFinalCorner || 0);
+    const nChk = document.getElementById('nightCheck');
+    const sChk = document.getElementById('straightCourseCheck');
+    if (nChk) nChk.checked = Boolean(t.isNight);
+    if (sChk) sChk.checked = Boolean(t.isStraightCourse);
   }
 
   function syncQuickControls() {
     document.querySelectorAll('#styleGroup .seg-btn').forEach(b => b.classList.toggle('active-emerald', Number(b.dataset.style) === state.style));
     document.querySelectorAll('#sourceGroup .seg-btn').forEach(b => b.classList.toggle('active-emerald', (b.dataset.src === 'box') === state.useBox));
     document.querySelectorAll('#staminaGroup .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.stam === state.staminaMode));
+    document.querySelectorAll('#algoModeSwitcher .seg-btn').forEach(b => b.classList.toggle('active-emerald', b.dataset.algo === state.objectiveMode));
   }
 
   function renderExcludeChips() {
@@ -622,6 +722,7 @@
     }
     saveStoredMissing();
     saveStoredBox();
+    populateFriendDropdown();
     recalculate();
 
     // 找出新補進來的替代卡名
@@ -648,6 +749,7 @@
     const card = db.cardById.get(cardId);
     missingCardIds.delete(cardId);
     saveStoredMissing();
+    populateFriendDropdown();
     recalculate();
     if (card) showToast(`已復原「${card.name} [${card.title}]」回推薦池`);
   }
@@ -660,6 +762,7 @@
       b.setAttribute('aria-selected', String(act));
     });
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('hidden', p.id !== `tab-${tabId}`));
+    if (tabId === 'doctor') ensureDoctorCalc();
     renderActiveTab();
   }
 
@@ -681,12 +784,12 @@
     const sName = { 1: '春天', 2: '夏天', 3: '秋天', 4: '冬天' }[t.season];
     const wName = { 1: '晴天', 2: '陰天', 3: '雨天', 4: '雪天' }[t.weather];
     const cName = { 1: '良好', 2: '稍重', 3: '重', 4: '不良' }[t.groundCond];
-    const downTag = { cross_late: '下坡跨終盤', late_early: '終盤下坡', mid: '中盤下坡', none: '無下坡' }[t.downhillZone];
+    const downTag = { cross_late: '下坡跨終盤', late_early: '終盤下坡', mid: '中盤下坡', early: '序盤下坡', none: '無下坡' }[t.downhillZone] || '下坡自訂';
     const presetObj = E.COURSE_PRESETS.find(p => p.key === state.presetKey);
     const raceTitle = presetObj ? presetObj.label.split('｜')[0] + '｜' : '';
 
     document.getElementById('ribbonTrackTitle').textContent = `${raceTitle}${tName} ${gName} ${t.distance}m`;
-    document.getElementById('ribbonTrackSub').textContent = `${rName} · ${sName} · ${wName} · ${cName} · ${downTag}`;
+    document.getElementById('ribbonTrackSub').textContent = `${rName} · ${sName} · ${wName} · ${cName} · ${downTag}${t.isNight ? ' · 夜間' : ''}`;
 
     // Condition summary button text
     const fCard = state.friendCardId ? db.cardById.get(state.friendCardId) : null;
@@ -729,7 +832,7 @@
     }
 
     document.getElementById('calcMetaText').textContent =
-      `有效白技 ${latestCalc.skillEval.scoredList.length} 項 · 避坑 ${latestCalc.skillEval.trapList.length} 項 · ${latestCalc.elapsedMs} ms`;
+      `${state.objectiveMode === 'expected' ? 'v2 機率期望' : 'Exact B&B 全域最優'} · 有效白技 ${latestCalc.skillEval.scoredList.length} 項 · 避坑 ${latestCalc.skillEval.trapList.length} 項 · ${latestCalc.elapsedMs} ms`;
 
     renderActiveTab();
   }
@@ -805,13 +908,21 @@
   // =========================================================================
   function renderSingleDeckStage(deck, heading, coreTotal) {
     const idsStr = deck.cards.map(x => x.card.id).join(',');
+    const isExp = state.objectiveMode === 'expected' && deck.expectedValue !== null;
+    const metricBadges = isExp
+      ? `<span class="badge badge-emerald tabular" title="考量靈感機率、提示池稀釋、SP預算與金技2×白因子率的綜合期望值">期望值 ${deck.expectedValue.toFixed(1)} · 預計 ${deck.expectedSparks.toFixed(1)} 顆白因子</span>
+         <span class="badge badge-cyan tabular">核心覆蓋 ${deck.hitCores.length} / ${coreTotal}（期望 ${deck.expectedCoreSparks.toFixed(2)} 顆）</span>
+         <span class="badge badge-muted tabular" title="預估白技SP花費／預算，以及總涵蓋有效白技數">SP ${deck.spSpent}/${deck.spBudget} · ${deck.coveredSkillCount} 技</span>`
+      : `<span class="badge badge-emerald tabular">核心覆蓋 ${deck.hitCores.length} / ${coreTotal}</span>
+         <span class="badge badge-cyan tabular">${deck.certified ? 'Exact 全域最優 · ' : ''}評分 ${deck.total}</span>
+         <span class="badge badge-muted tabular">共 ${deck.coveredSkillCount} 種有效白技${deck.expectedValue != null ? ` · 期望 ${deck.expectedValue.toFixed(1)}` : ''}</span>`;
+
     return `
       <div class="deck-stage" style="margin-bottom:16px;">
         <div class="deck-stage-head">
-          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             <strong style="font-size:16px;">${esc(heading)}</strong>
-            <span class="badge badge-emerald tabular">核心覆蓋 ${deck.hitCores.length} / ${coreTotal}</span>
-            <span class="badge badge-muted tabular">評分 ${deck.total} · 共 ${deck.coveredSkillCount} 種有效白技</span>
+            ${metricBadges}
           </div>
           <button type="button" class="btn btn-xs btn-ghost send-doctor-btn" data-ids="${esc(idsStr)}">帶入配卡體檢</button>
         </div>
@@ -829,8 +940,9 @@
             <div class="chip-wrap">
               ${deck.hitCores.map(sk => {
                 const src = deck.skillSources.get(sk.name);
-                const extra = src && src.hintCount >= 2 ? ` ×${src.hintCount}` : (src && src.evtGold ? ' ★' : '');
-                return `<span class="cov-pill cov-hit">${esc(sk.name)}${extra}</span>`;
+                const multStr = src && src.hintCount >= 2 ? ` ×${src.hintCount}` : '';
+                const goldStr = src && src.evtGold ? ' ★' : '';
+                return `<span class="cov-pill cov-hit">${esc(sk.name)}${multStr}${goldStr}</span>`;
               }).join('')}
             </div>
           </div>
@@ -857,8 +969,9 @@
     const coreTotal = skillEval.coreTargets.length;
 
     if (state.activeDeckRank !== 'dual') {
-      const idx = Number(state.activeDeckRank) || 0;
-      const deck = singleRes.decks[idx] || singleRes.decks[0];
+      const reqIdx = Number(state.activeDeckRank) || 0;
+      const actualIdx = reqIdx < singleRes.decks.length ? reqIdx : 0;
+      const deck = singleRes.decks[actualIdx];
       if (!deck) {
         container.innerHTML = `<div class="deck-stage" style="text-align:center; padding:48px; color:var(--text-2);">${esc(singleRes.warning || '目前卡庫沒有足夠的可用支援卡，請到「我的卡庫」勾選卡片或開啟好友租借格。')}</div>`;
         return;
@@ -867,26 +980,38 @@
       if (singleRes.warning) {
         html += `<div style="margin-bottom:12px; padding:10px 14px; border-radius:10px; background:var(--amber-soft); color:#fcd34d; font-size:12.5px;">${esc(singleRes.warning)}</div>`;
       }
-      html += renderSingleDeckStage(deck, idx === 0 ? '最佳推薦配卡 #1（點擊任意卡面看完整技能）' : `備選配卡 #${idx + 1}`, coreTotal);
+      if (reqIdx > 0 && actualIdx !== reqIdx) {
+        html += `<div style="margin-bottom:12px; padding:8px 14px; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border); color:var(--text-2); font-size:12px;">目前條件下共有 ${singleRes.decks.length} 套彼此差異 ≥2 張卡的獨立配卡，已顯示方案 #${actualIdx + 1}。</div>`;
+      }
+      html += renderSingleDeckStage(deck, actualIdx === 0 ? '最佳推薦配卡 #1（點擊任意卡面看完整技能）' : `多樣化備選配卡 #${actualIdx + 1}（與前案至少更換 2 張）`, coreTotal);
       container.innerHTML = html;
     } else {
       if (!dualRes || !dualRes.deckA) {
-        container.innerHTML = `<div class="deck-stage" style="text-align:center; padding:48px; color:var(--text-2);">可用卡片不足，無法產生雙套互補配卡。</div>`;
+        container.innerHTML = `<div class="deck-stage" style="text-align:center; padding:48px; color:var(--text-2);">${esc((dualRes && dualRes.warning) || '可用卡片不足，無法產生雙套互補配卡。')}</div>`;
         return;
       }
-      let html = `
+      const overlapList = dualRes.overlapCores || [];
+      const onlyAList = dualRes.onlyACores || [];
+      const onlyBList = dualRes.onlyBCores || [];
+      const missList = dualRes.unionMissCores || [];
+      let html = '';
+      if (dualRes.warning) {
+        html += `<div style="margin-bottom:12px; padding:10px 14px; border-radius:10px; background:var(--amber-soft); color:#fcd34d; font-size:12.5px;">${esc(dualRes.warning)}</div>`;
+      }
+      html += `
         <div class="insight-box" style="margin-bottom:16px; background:var(--bg-surface);">
           <div class="insight-title">
-            <span style="font-size:14px;">左右家系合體覆蓋總覽</span>
-            <div style="display:flex; gap:8px;">
-              <span class="badge badge-emerald tabular">聯集核心 ${dualRes.unionCoreHitCount} / ${dualRes.totalCoreCount}</span>
-              <span class="badge badge-cyan tabular">共 ${dualRes.unionCoveredCount} 種有效白技</span>
+            <span style="font-size:14px;">左右家系交替互補合體總覽</span>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              ${dualRes.unionExpectedValue ? `<span class="badge badge-emerald tabular">聯集期望值 ${dualRes.unionExpectedValue.toFixed(1)}（核心期望 ${dualRes.unionCoreExpected.toFixed(2)} 顆）</span>` : ''}
+              <span class="badge badge-cyan tabular">聯集核心 ${dualRes.unionCoreHitCount} / ${dualRes.totalCoreCount}</span>
+              <span class="badge badge-muted tabular">共 ${dualRes.unionCoveredCount} 種有效白技</span>
             </div>
           </div>
           <div style="display:flex; flex-direction:column; gap:8px; font-size:12.5px;">
-            <div><strong class="text-amber">雙邊疊加(高繼承)：</strong><span style="color:var(--text-1);">${esc(dualRes.overlapCores.map(s => s.name).join('、') || '無')}</span></div>
-            <div><strong class="text-emerald">左右各自補強：</strong><span style="color:var(--text-2);">左 A 獨有（${esc(dualRes.onlyACores.map(s => s.name).join('、') || '無')}）｜ 右 B 獨有（${esc(dualRes.onlyBCores.map(s => s.name).join('、') || '無')}）</span></div>
-            ${dualRes.unionMissCores.length ? `<div class="chip-wrap" style="margin-top:2px;"><strong class="text-rose">皆未涵蓋：</strong>${dualRes.unionMissCores.map(s => `<button type="button" class="cov-pill cov-miss pin-trigger-btn" data-pin="${esc(s.name)}">＋ 釘選 ${esc(s.name)}</button>`).join('')}</div>` : ''}
+            <div><strong class="text-amber">雙邊疊加(高繼承)：</strong><span style="color:var(--text-1);">${esc(overlapList.map(s => s.name).join('、') || '無')}</span></div>
+            <div><strong class="text-emerald">左右各自補強：</strong><span style="color:var(--text-2);">左 A 獨有（${esc(onlyAList.map(s => s.name).join('、') || '無')}）｜ 右 B 獨有（${esc(onlyBList.map(s => s.name).join('、') || '無')}）</span></div>
+            ${missList.length ? `<div class="chip-wrap" style="margin-top:2px;"><strong class="text-rose">皆未涵蓋：</strong>${missList.map(s => `<button type="button" class="cov-pill cov-miss pin-trigger-btn" data-pin="${esc(s.name)}">＋ 釘選 ${esc(s.name)}</button>`).join('')}</div>` : ''}
           </div>
         </div>
       `;
@@ -901,7 +1026,10 @@
     container.querySelectorAll('.pin-trigger-btn').forEach(b => b.addEventListener('click', () => togglePinSkill(b.dataset.pin)));
     container.querySelectorAll('.send-doctor-btn').forEach(b => {
       b.addEventListener('click', () => {
-        state.doctorSlotIds = b.dataset.ids.split(',');
+        const ids = b.dataset.ids.split(',').filter(Boolean);
+        while (ids.length < 6) ids.push('');
+        state.doctorSlotIds = ids.slice(0, 6);
+        if (latestCalc) latestCalc.doctorRes = null;
         switchTab('doctor');
         recalculate();
       });
@@ -1031,24 +1159,33 @@
     });
 
     const reportEl = document.getElementById('doctorReport');
+    ensureDoctorCalc();
     const diag = latestCalc.doctorRes;
     if (!diag) {
       reportEl.innerHTML = `<div class="deck-stage" style="text-align:center; padding:36px; color:var(--text-3);">點擊上方 6 個卡槽選取目前卡組即可體檢。</div>`;
       return;
     }
 
-    const { current, dilutionWarnings, swapSuggestions } = diag;
+    const { current, draftIssues, dilutionWarnings, swapSuggestions, objectiveMode } = diag;
     const coreTotal = latestCalc.skillEval.coreTargets.length;
+    const isExp = objectiveMode === 'expected' && current.expectedValue !== null;
 
     reportEl.innerHTML = `
       <div class="deck-stage">
         <div class="deck-stage-head">
           <strong style="font-size:15px;">體檢診斷與換卡建議</strong>
-          <div style="display:flex; gap:8px;">
-            <span class="badge badge-emerald tabular">核心 ${current.hitCores.length} / ${coreTotal}</span>
-            <span class="badge badge-muted tabular">總分 ${current.total} · ${current.coveredSkillCount} 種白技</span>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            ${isExp ? `<span class="badge badge-emerald tabular">期望值 ${current.expectedValue.toFixed(1)} · ${current.expectedSparks.toFixed(1)} 顆白因子</span>` : ''}
+            <span class="badge badge-cyan tabular">核心 ${current.hitCores.length} / ${coreTotal}</span>
+            <span class="badge badge-muted tabular">廣度分 ${current.total} · ${current.coveredSkillCount} 種白技</span>
           </div>
         </div>
+
+        ${draftIssues && draftIssues.length ? `
+          <div style="padding:10px 14px; border-radius:10px; background:var(--rose-soft); border:1px solid rgba(244,63,94,0.3); color:#fecdd3; font-size:12.5px;">
+            <strong>編組規則警告：</strong>${esc(draftIssues.join(' ｜ '))}
+          </div>
+        ` : ''}
 
         <div class="insight-grid">
           <div class="insight-box">
@@ -1071,7 +1208,7 @@
         </div>
 
         <div style="display:flex; flex-direction:column; gap:10px;">
-          <div style="font-size:13px; font-weight:700; color:var(--text-2);">最推薦的單格換卡升級（視覺對照）</div>
+          <div style="font-size:13px; font-weight:700; color:var(--text-2);">最推薦的合法單格換卡升級（嚴格遵守 1 張租借上限與已釘選必拿技）</div>
           ${swapSuggestions.length ? swapSuggestions.map(sw => `
             <div class="swap-visual-row">
               <div class="swap-pair">
@@ -1083,27 +1220,33 @@
                   <img referrerpolicy="no-referrer" src="${cardThumbUrl(sw.to.card.id)}" alt="${esc(sw.to.card.name)}" />
                 </div>
                 <div>
-                  <div style="font-size:13.5px; font-weight:700;">
-                    <span class="badge badge-emerald tabular" style="margin-right:6px;">+${sw.delta} 分</span>
-                    ${esc(sw.from.card.name)} → <span class="text-emerald">${esc(sw.to.card.name)} [${esc(sw.to.card.title)}]</span>
+                  <div style="font-size:13.5px; font-weight:700; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span class="badge badge-emerald tabular">${isExp ? `+${sw.delta.toFixed(2)} 期望 (${sw.deltaPct > 0 ? '+' : ''}${sw.deltaPct}%)` : `+${sw.delta} 分`}</span>
+                    ${sw.isBorrowed ? `<span class="badge badge-amber">好友租借</span>` : ''}
+                    <span>卡槽#${sw.slotIndex + 1} ${esc(sw.from.card.name)} → <span class="text-emerald">${esc(sw.to.card.name)} [${esc(sw.to.card.title)}]</span></span>
                   </div>
                   <div style="font-size:12px; color:var(--text-2); margin-top:2px;">
-                    <span class="text-emerald">新增：</span>${esc(sw.gained.map(g => g.name).join('、') || '提高提示純度')}
+                    <span class="text-emerald">新增：</span>${esc(sw.gained.map(g => g.name).join('、') || '提高靈感純度／期望取得率')}
                     ${sw.lost.length ? ` ｜ <span class="text-rose">失去：</span>${esc(sw.lost.map(l => l.name).join('、'))}` : ''}
                   </div>
                 </div>
               </div>
-              <button type="button" class="btn btn-primary btn-sm apply-swap-btn" data-from="${esc(sw.from.card.id)}" data-to="${esc(sw.to.card.id)}">套用替換</button>
+              <button type="button" class="btn btn-primary btn-sm apply-swap-btn" data-slot-idx="${sw.slotIndex}" data-to="${esc(sw.to.card.id)}">套用替換</button>
             </div>
-          `).join('') : `<div style="font-size:13px; color:var(--text-emerald);">這套配卡已達最優水準！</div>`}
+          `).join('') : `<div style="font-size:13px; color:var(--text-2);">在目前卡庫與規則限制下，沒有找到可再提升分數的合法單格換卡建議。</div>`}
         </div>
       </div>
     `;
 
     reportEl.querySelectorAll('.apply-swap-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        const idx = state.doctorSlotIds.indexOf(btn.dataset.from);
-        if (idx !== -1) { state.doctorSlotIds[idx] = btn.dataset.to; recalculate(); showToast('已套用換卡！'); }
+        const sIdx = Number(btn.dataset.slotIdx);
+        if (sIdx >= 0 && sIdx < state.doctorSlotIds.length) {
+          state.doctorSlotIds[sIdx] = btn.dataset.to;
+          if (latestCalc) latestCalc.doctorRes = null;
+          recalculate();
+          showToast('已套用換卡！');
+        }
       });
     });
   }
@@ -1427,9 +1570,22 @@
       r.onload = () => {
         const rows = E.parseCsvText(r.result);
         if (!rows.length) { showToast('CSV 解析失敗'); return; }
-        if (forced === 'skills' || ('skill_id' in rows[0])) pendingSkillsCsv = rows;
-        else if (forced === 'cards' || ('support_id' in rows[0])) pendingCardsCsv = rows;
-        else { showToast('無法辨識欄位格式'); return; }
+        const isSkills = 'skill_id' in rows[0] && '繁中技能名' in rows[0];
+        const isCards = 'support_id' in rows[0] && '繁中名稱' in rows[0];
+        if (forced === 'skills') {
+          if (!isSkills) { showToast('此檔案不是有效的 tw_skills.csv（缺少 skill_id 欄位）'); return; }
+          pendingSkillsCsv = rows;
+        } else if (forced === 'cards') {
+          if (!isCards) { showToast('此檔案不是有效的 tw_support_cards.csv（缺少 support_id 欄位）'); return; }
+          pendingCardsCsv = rows;
+        } else if (isSkills) {
+          pendingSkillsCsv = rows;
+        } else if (isCards) {
+          pendingCardsCsv = rows;
+        } else {
+          showToast('無法辨識 CSV 欄位格式');
+          return;
+        }
         updateStatus();
       };
       r.readAsText(file, 'utf-8');
@@ -1458,6 +1614,7 @@
       const b = buildBundle();
       window.UMA_RAW_DATA = b;
       db = E.buildDatabase(b);
+      reconcileStoredState();
       populateFriendDropdown();
       populateCharaDropdowns();
       closeModal('csvModal');
@@ -1478,7 +1635,7 @@
 
   function copyStreamSummary() {
     if (!latestCalc) return;
-    const { skillEval, singleRes } = latestCalc;
+    const { skillEval, singleRes, dualRes } = latestCalc;
     const t = state.track;
     const trackName = (E.TRACKS.find(x => x.id === t.trackId) || {}).name || '';
     const gName = t.groundType === 1 ? '草地' : '沙地';
@@ -1487,25 +1644,33 @@
     const wName = { 1: '晴', 2: '陰', 3: '雨', 4: '雪' }[t.weather];
     const cName = { 1: '良', 2: '稍重', 3: '重', 4: '不良' }[t.groundCond];
     const styleName = { 1: '領頭', 2: '前列', 3: '居中', 4: '後追' }[state.style];
+    const modeLabel = state.objectiveMode === 'expected' ? 'v2 白因子期望值模型' : 'v2 全卡池 Exact B&B 精確覆蓋';
 
     const t0List = skillEval.coreTargets.slice(0, 12).map(s => `${s.name}(${s.score})`).join('、');
     const trapStr = skillEval.trapList.slice(0, 5).map(s => s.name).join('、');
-    const top1 = singleRes.decks[0];
-    const top2 = singleRes.decks[1];
     const fmt = (d) => d.cards.map(ce => `${ce.card.type.slice(0, 1)}${ce.card.name}[${ce.card.title.slice(0, 4)}]${d.borrowedIds.includes(ce.card.id) ? '(租借)' : ''}`).join(' + ');
 
     const lines = [
       `【${trackName} ${gName}${t.distance}m ${rName}/${sName}/${wName}/${cName}｜${styleName} 種馬配卡速覽】`,
-      state.useBox ? `※ 來源：我的卡庫（${ownedCardIds.size}張）${state.allowBorrow ? '＋1租借格' : ''}` : `※ 來源：台服全卡池（至 ${db.latestTwDate}）`,
+      `※ 算法：${modeLabel}｜${state.useBox ? `我的卡庫（${ownedCardIds.size}張）${state.allowBorrow ? '＋1租借格' : ''}` : `台服全卡池（至 ${db.latestTwDate}）`}`,
       ``,
       `■ 核心白因子：${t0List}`,
       trapStr ? `■ 本場避坑技：${trapStr}` : '',
       ``,
-      top1 ? `■ 最佳配卡 #1（核心 ${top1.hitCores.length}/${skillEval.coreTargets.length}）：\n  ${fmt(top1)}` : '',
-      top2 ? `■ 備選配卡 #2（核心 ${top2.hitCores.length}/${skillEval.coreTargets.length}）：\n  ${fmt(top2)}` : '',
-    ].filter(Boolean).join('\n');
+    ];
 
-    navigator.clipboard.writeText(lines).then(
+    if (state.activeDeckRank === 'dual' && dualRes && dualRes.deckA && dualRes.deckB) {
+      lines.push(`■ 族譜雙家系互補（聯集核心 ${dualRes.unionCoreHitCount}/${dualRes.totalCoreCount}｜聯集期望 ${dualRes.unionExpectedValue.toFixed(1)}）：`);
+      lines.push(`  左 A（避${state.dualLeft || '無'}）：${fmt(dualRes.deckA)}`);
+      lines.push(`  右 B（避${state.dualRight || '無'}）：${fmt(dualRes.deckB)}`);
+    } else {
+      const top1 = singleRes.decks[0];
+      const top2 = singleRes.decks[1];
+      if (top1) lines.push(`■ 最佳配卡 #1（核心 ${top1.hitCores.length}/${skillEval.coreTargets.length}${top1.expectedValue != null ? `｜期望 ${top1.expectedValue.toFixed(1)}` : ''}）：\n  ${fmt(top1)}`);
+      if (top2) lines.push(`■ 多樣備選 #2（核心 ${top2.hitCores.length}/${skillEval.coreTargets.length}${top2.expectedValue != null ? `｜期望 ${top2.expectedValue.toFixed(1)}` : ''}）：\n  ${fmt(top2)}`);
+    }
+
+    navigator.clipboard.writeText(lines.filter(Boolean).join('\n')).then(
       () => showToast('已複製速覽文字到剪貼簿！'),
       () => showToast('複製失敗，請確認剪貼簿權限')
     );
