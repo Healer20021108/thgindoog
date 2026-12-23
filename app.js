@@ -9,6 +9,7 @@
   const E = window.UmaFormulaEngine;
   const STORAGE_BOX_KEY = 'umaspark_owned_cards_v1';
   const STORAGE_SETTINGS_KEY = 'umaspark_settings_v1';
+  const STORAGE_TOUR_KEY = 'umaspark_tour_done_v1';
   const QUICK_LINEAGE_CHARAS = ['愛麗速子', '成田路', '富士奇石', '小栗帽', '北部玄駒', '萊茵實力'];
 
   // Official Uma Musume Type Icon Map (verified HTTP 200 on GameTora)
@@ -193,6 +194,7 @@
 
     document.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') {
+        if (tourActive) { endTour(true); return; }
         ['trackModal', 'condModal', 'cardDetailModal', 'pickerModal', 'csvModal'].forEach(closeModal);
       }
     });
@@ -427,6 +429,7 @@
 
     document.getElementById('copySummaryBtn').addEventListener('click', copyStreamSummary);
     initCsvModal();
+    initTour();
   }
 
   function openModal(id) { document.getElementById(id).classList.add('open'); }
@@ -1376,6 +1379,165 @@
     );
   }
 
+  // =========================================================================
+  // First-Time Interactive Spotlight Tour
+  // =========================================================================
+  const TOUR_STEPS = [
+    {
+      tab: 'decks',
+      selector: '.context-ribbon',
+      title: '1. 先選比賽賽道、跑法與培育條件',
+      body: '點左側賽道可一鍵切換熱門 G1 場地或自訂上下坡幾何（已預設秋華賞・京都2000m）；點右側齒輪可換劇本友人卡、設定「培育種馬排除同名卡」與本體自帶技降權。',
+    },
+    {
+      tab: 'box',
+      selector: '.box-filter-bar',
+      title: '2. 用視覺卡牆 10 秒勾選你的支援卡庫',
+      body: '上方直接點官方屬性圖示篩選，點下方支援卡卡面就會亮起存檔（各自獨立存在你的瀏覽器）。勾完後點「用我的卡庫算最佳配卡」，會自動從你的卡配出最優 5 張＋1 張好友租借！',
+    },
+    {
+      tab: 'decks',
+      selector: '.deck-cards-row',
+      title: '3. 一眼看懂最佳 6 張種馬配卡',
+      body: '上方可切換「最佳 #1～#4」或「族譜左右互補 A+B（自動避開左右種馬同名衝突）」。點擊任意一張卡面都能檢視完整靈感參數與本場有效／廢技，並直接加入卡庫。',
+    },
+    {
+      tab: 'decks',
+      selector: '.insight-grid',
+      title: '4. 核心白因子覆蓋一覽＆點擊釘選補齊',
+      body: '左邊顯示已涵蓋的核心白因子（×2 為雙卡疊出、★ 為金技雙倍白因子率）；如果右邊有你一定要拿的技能（如秋賽馬娘○），點「＋ 釘選」就會立刻重算強制納入！',
+    },
+    {
+      tab: 'decks',
+      selector: '.topbar-right',
+      title: '5. 配卡體檢、查圖鑑＆一鍵複製給主播',
+      body: '上方分頁還有「配卡體檢（圖文對照換卡升級）」與「白因子圖鑑（點技能看所有持有卡面）」。算完後點右上「複製給主播」，就能一鍵把濃縮總結貼到聊天室或 Discord！',
+    },
+  ];
+
+  let tourActive = false;
+  let tourIndex = 0;
+
+  function initTour() {
+    document.getElementById('startTourBtn').addEventListener('click', () => startTour(0));
+    document.getElementById('tourSkipBtn').addEventListener('click', () => endTour(true));
+    document.getElementById('tourShield').addEventListener('click', () => endTour(true));
+    document.getElementById('tourPrevBtn').addEventListener('click', () => {
+      if (tourIndex > 0) showTourStep(tourIndex - 1);
+    });
+    document.getElementById('tourNextBtn').addEventListener('click', () => {
+      if (tourIndex < TOUR_STEPS.length - 1) showTourStep(tourIndex + 1);
+      else endTour(true);
+    });
+
+    const repositionIfActive = () => {
+      if (tourActive) positionTourToTarget(TOUR_STEPS[tourIndex]);
+    };
+    window.addEventListener('resize', repositionIfActive);
+    window.addEventListener('scroll', repositionIfActive, { passive: true });
+  }
+
+  function startTour(stepIdx) {
+    tourActive = true;
+    document.getElementById('tourLayer').classList.remove('hidden');
+    showTourStep(stepIdx || 0);
+  }
+
+  function endTour(markDone) {
+    tourActive = false;
+    document.getElementById('tourLayer').classList.add('hidden');
+    if (markDone) {
+      try { localStorage.setItem(STORAGE_TOUR_KEY, '1'); } catch {}
+    }
+    if (state.activeTab !== 'decks') {
+      switchTab('decks');
+    }
+  }
+
+  function showTourStep(idx) {
+    tourIndex = idx;
+    const step = TOUR_STEPS[idx];
+    if (step.tab && state.activeTab !== step.tab) {
+      if (step.tab === 'decks' && state.activeDeckRank === 'dual') {
+        state.activeDeckRank = '0';
+        document.querySelectorAll('#deckRankSwitcher .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.rank === '0'));
+        document.getElementById('dualControls').classList.add('hidden');
+        recalculate();
+      }
+      switchTab(step.tab);
+    }
+
+    document.getElementById('tourStepNum').textContent = `${idx + 1} / ${TOUR_STEPS.length}`;
+    document.getElementById('tourTitle').textContent = step.title;
+    document.getElementById('tourBody').textContent = step.body;
+    document.getElementById('tourPrevBtn').classList.toggle('hidden', idx === 0);
+    document.getElementById('tourNextBtn').textContent = idx === TOUR_STEPS.length - 1 ? '開始使用！' : '下一步';
+
+    document.getElementById('tourDots').innerHTML = TOUR_STEPS.map((_, i) =>
+      `<span class="tour-dot ${i === idx ? 'active' : i < idx ? 'done' : ''}"></span>`
+    ).join('');
+
+    const target = document.querySelector(step.selector);
+    if (target) {
+      target.scrollIntoView({ behavior: 'auto', block: 'center' });
+    }
+    requestAnimationFrame(() => positionTourToTarget(step));
+  }
+
+  function positionTourToTarget(step) {
+    const target = document.querySelector(step.selector);
+    const spot = document.getElementById('tourSpotlight');
+    const pop = document.getElementById('tourPopover');
+    const pad = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    if (!target) {
+      spot.style.width = '0px';
+      spot.style.height = '0px';
+      pop.style.left = `${Math.max(12, (vw - pop.offsetWidth) / 2)}px`;
+      pop.style.top = `${Math.max(12, (vh - pop.offsetHeight) / 2)}px`;
+      return;
+    }
+
+    const r = target.getBoundingClientRect();
+    const sTop = Math.max(4, r.top - pad);
+    const sLeft = Math.max(4, r.left - pad);
+    const sWidth = Math.min(vw - 8, r.width + pad * 2);
+    const sHeight = Math.min(vh - 8, r.height + pad * 2);
+
+    spot.style.top = `${sTop}px`;
+    spot.style.left = `${sLeft}px`;
+    spot.style.width = `${sWidth}px`;
+    spot.style.height = `${sHeight}px`;
+
+    // Position popover cleanly below target if space allows, else above, clamped to viewport
+    const popW = pop.offsetWidth || 380;
+    const popH = pop.offsetHeight || 190;
+    const gap = 14;
+
+    let top = sTop + sHeight + gap;
+    if (top + popH > vh - 12) {
+      const aboveTop = sTop - popH - gap;
+      top = aboveTop >= 12 ? aboveTop : Math.max(12, vh - popH - 12);
+    }
+
+    let left = sLeft + (sWidth - popW) / 2;
+    left = Math.max(12, Math.min(vw - popW - 12, left));
+
+    pop.style.top = `${Math.round(top)}px`;
+    pop.style.left = `${Math.round(left)}px`;
+  }
+
+  function maybeAutoStartTour() {
+    try {
+      if (!localStorage.getItem(STORAGE_TOUR_KEY)) {
+        setTimeout(() => startTour(0), 320);
+      }
+    } catch {}
+  }
+
   init();
   recalculate();
+  maybeAutoStartTour();
 })();

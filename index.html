@@ -30,6 +30,10 @@
       </nav>
 
       <div class="topbar-right">
+        <button id="startTourBtn" class="btn btn-ghost btn-sm" type="button" title="重新播放初次使用導覽">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          使用導覽
+        </button>
         <button id="openCsvModalBtn" class="btn btn-ghost btn-sm" type="button">更新 CSV</button>
         <button id="copySummaryBtn" class="btn btn-primary btn-sm" type="button">複製給主播</button>
       </div>
@@ -415,6 +419,27 @@
         <div style="display:flex; justify-content:flex-end; gap:8px;">
           <button id="downloadBundleBtn" class="btn btn-ghost btn-sm hidden" type="button">下載 data_bundle.js</button>
           <button id="applyCsvBtn" class="btn btn-primary btn-sm" type="button" disabled>套用並重算</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- First-Time Interactive Spotlight Tour -->
+  <div id="tourLayer" class="tour-layer hidden" role="dialog" aria-modal="true" aria-label="初次使用導覽">
+    <div id="tourShield" class="tour-click-shield"></div>
+    <div id="tourSpotlight" class="tour-spotlight"></div>
+    <div id="tourPopover" class="tour-popover">
+      <div class="tour-step-head">
+        <div id="tourDots" class="tour-dots"></div>
+        <span id="tourStepNum" class="badge badge-emerald tabular">1 / 5</span>
+      </div>
+      <div id="tourTitle" class="tour-title"></div>
+      <div id="tourBody" class="tour-body"></div>
+      <div class="tour-actions">
+        <button id="tourSkipBtn" class="btn btn-xs btn-ghost" type="button">跳過導覽</button>
+        <div style="display:flex; gap:8px;">
+          <button id="tourPrevBtn" class="btn btn-sm btn-secondary" type="button">上一步</button>
+          <button id="tourNextBtn" class="btn btn-sm btn-primary" type="button">下一步</button>
         </div>
       </div>
     </div>
