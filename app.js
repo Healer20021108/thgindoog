@@ -1,5 +1,7 @@
 /**
- * UmaSpark Pure-Formula Optimizer — Clean Minimal UI Controller
+ * UmaSpark Visual Edition — Card-First UI/UX Controller
+ * Uses official GameTora CDN artwork (3:4 full-art + 128x128 square icon + official type icons)
+ * with graceful fallback if offline.
  */
 (function () {
   'use strict';
@@ -8,6 +10,24 @@
   const STORAGE_BOX_KEY = 'umaspark_owned_cards_v1';
   const STORAGE_SETTINGS_KEY = 'umaspark_settings_v1';
   const QUICK_LINEAGE_CHARAS = ['愛麗速子', '成田路', '富士奇石', '小栗帽', '北部玄駒', '萊茵實力'];
+
+  // Official Uma Musume Type Icon Map (verified HTTP 200 on GameTora)
+  const TYPE_ICON_URL = {
+    '速度': 'https://gametora.com/images/umamusume/icons/utx_ico_obtain_00.png',
+    '持久力': 'https://gametora.com/images/umamusume/icons/utx_ico_obtain_01.png',
+    '力量': 'https://gametora.com/images/umamusume/icons/utx_ico_obtain_02.png',
+    '意志力': 'https://gametora.com/images/umamusume/icons/utx_ico_obtain_03.png',
+    '智力': 'https://gametora.com/images/umamusume/icons/utx_ico_obtain_04.png',
+    '友人': 'https://gametora.com/images/umamusume/icons/utx_ico_obtain_05.png',
+    '團隊': 'https://gametora.com/images/umamusume/icons/utx_ico_obtain_06.png',
+  };
+
+  function cardArtUrl(id) {
+    return `https://gametora.com/images/umamusume/supports/tex_support_card_${id}.png`;
+  }
+  function cardThumbUrl(id) {
+    return `https://gametora.com/images/umamusume/supports/support_card_s_${id}.png`;
+  }
 
   let db = E.buildDatabase(window.UMA_RAW_DATA);
   let state = {
@@ -23,15 +43,16 @@
     allowBorrow: true,
     allowSR: true,
     pinnedSkills: [],
-    activeTab: 'decks',        // decks | box | doctor | lookup
-    deckViewMode: 'single',    // single | dual
-    lookupMode: 'skills',      // skills | cards
-    advOpen: false,
+    activeTab: 'decks',        // decks | box | doctor | explorer
+    activeDeckRank: '0',       // '0' | '1' | '2' | '3' | 'dual'
+    boxTypeFilter: 'ALL',
+    boxRarityFilter: 'SSR',
+    explorerMode: 'skills',    // skills | cards
+    selectedSkillName: null,
     dualLeft: '愛麗速子',
     dualRight: '小栗帽',
     doctorSlotIds: ['30257', '30134', '30032', '30242', '30233', '30082'],
     pickerSlotIdx: -1,
-    expandedSkillId: null,
   };
 
   let ownedCardIds = new Set(loadStoredBox());
@@ -47,11 +68,9 @@
       return Array.isArray(arr) ? arr.filter(id => typeof id === 'string') : [];
     } catch { return []; }
   }
-
   function saveStoredBox() {
     try { localStorage.setItem(STORAGE_BOX_KEY, JSON.stringify(Array.from(ownedCardIds))); } catch {}
   }
-
   function loadStoredSettings() {
     try {
       const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
@@ -63,7 +82,6 @@
       if (s.friendCardId !== undefined) state.friendCardId = s.friendCardId;
     } catch {}
   }
-
   function saveStoredSettings() {
     try {
       localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify({
@@ -80,19 +98,17 @@
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(showToast._timer);
-    showToast._timer = setTimeout(() => el.classList.remove('show'), 2400);
+    showToast._timer = setTimeout(() => el.classList.remove('show'), 2300);
   }
 
   function esc(str) {
     return String(str || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
   // =========================================================================
-  // Core Recalculation
+  // Core Pure-Formula Recalculation
   // =========================================================================
   function recalculate() {
     const t0 = performance.now();
@@ -112,20 +128,23 @@
       allowBorrow: state.allowBorrow,
       allowSR: state.allowSR,
       pinnedSkills: state.pinnedSkills,
-      topN: 5,
+      topN: 4,
     };
 
     const singleRes = E.findBestDecks(cardEvals, skillEval, optOptions);
-    const dualRes = state.deckViewMode === 'dual'
+    const dualRes = state.activeDeckRank === 'dual'
       ? E.findComplementaryDecks(cardEvals, skillEval, {
           ...optOptions,
           leftExclude: state.dualLeft,
           rightExclude: state.dualRight,
         })
       : null;
-
     const doctorRes = E.diagnoseDeck(state.doctorSlotIds, cardEvals, skillEval, optOptions);
     const elapsedMs = Math.max(1, Math.round(performance.now() - t0));
+
+    if (!state.selectedSkillName || !skillEval.scoreMap.has(state.selectedSkillName)) {
+      state.selectedSkillName = skillEval.scoredList[0] ? skillEval.scoredList[0].name : null;
+    }
 
     latestCalc = { skillEval, cardEvals, singleRes, dualRes, doctorRes, elapsedMs };
     renderAll();
@@ -137,76 +156,85 @@
   function init() {
     loadStoredSettings();
 
-    const presetSel = document.getElementById('presetSelect');
-    presetSel.innerHTML = E.COURSE_PRESETS.map(p =>
-      `<option value="${esc(p.key)}">${esc(p.label)}</option>`
-    ).join('');
-    presetSel.value = state.presetKey;
-
-    document.getElementById('trackSelect').innerHTML = E.TRACKS.map(t =>
-      `<option value="${t.id}">${esc(t.name)}</option>`
-    ).join('');
-
+    // Populate modals & dropdowns
+    renderPresetGrid();
+    document.getElementById('trackSelect').innerHTML = E.TRACKS.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
     populateFriendDropdown();
     populateCharaDropdowns();
+    renderBoxTypeIcons();
 
     const innateSel = document.getElementById('innatePresetSelect');
-    innateSel.innerHTML = E.ACE_INNATE_PRESETS.map(p =>
-      `<option value="${esc(p.key)}">${esc(p.label)}</option>`
-    ).join('');
+    innateSel.innerHTML = E.ACE_INNATE_PRESETS.map(p => `<option value="${esc(p.key)}">${esc(p.label)}</option>`).join('');
     innateSel.value = state.innatePresetKey;
 
     syncTrackInputs();
-    syncQuickButtons();
+    syncQuickControls();
     renderExcludeChips();
     renderInnateChips();
 
-    // Quick preset change
-    presetSel.addEventListener('change', () => {
-      const p = E.COURSE_PRESETS.find(x => x.key === presetSel.value);
-      if (!p) return;
-      state.presetKey = p.key;
-      state.track = { ...p };
-      state.style = p.defaultStyle;
-      state.staminaMode = p.defaultStaminaMode;
-      syncTrackInputs();
-      syncQuickButtons();
-      recalculate();
+    // Navigation Tabs
+    document.querySelectorAll('.nav-tab').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    // Running style
+    // Context Ribbon Triggers
+    document.getElementById('openTrackModalBtn').addEventListener('click', () => openModal('trackModal'));
+    document.getElementById('closeTrackModalBtn').addEventListener('click', () => closeModal('trackModal'));
+    document.getElementById('openCondModalBtn').addEventListener('click', () => openModal('condModal'));
+    document.getElementById('closeCondModalBtn').addEventListener('click', () => closeModal('condModal'));
+    document.getElementById('closeDetailModalBtn').addEventListener('click', () => closeModal('cardDetailModal'));
+    document.getElementById('closePickerBtn').addEventListener('click', () => closeModal('pickerModal'));
+
+    ['trackModal', 'condModal', 'cardDetailModal', 'pickerModal'].forEach(id => {
+      document.getElementById(id).addEventListener('click', (ev) => {
+        if (ev.target.id === id) closeModal(id);
+      });
+    });
+
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        ['trackModal', 'condModal', 'cardDetailModal', 'pickerModal', 'csvModal'].forEach(closeModal);
+      }
+    });
+
+    // Style & Source segmented buttons
     document.querySelectorAll('#styleGroup .seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         state.style = Number(btn.dataset.style);
-        syncQuickButtons();
+        syncQuickControls();
         recalculate();
       });
     });
 
-    // Source (All vs My Box)
     document.querySelectorAll('#sourceGroup .seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const wantBox = btn.dataset.src === 'box';
         if (wantBox && ownedCardIds.size === 0) {
-          showToast('請先勾選你擁有的支援卡！');
+          showToast('請先點選你擁有的卡面！');
           switchTab('box');
           return;
         }
         state.useBox = wantBox;
         saveStoredSettings();
-        syncQuickButtons();
+        syncQuickControls();
         recalculate();
       });
     });
 
-    // Advanced drawer toggle
-    document.getElementById('toggleAdvBtn').addEventListener('click', () => {
-      state.advOpen = !state.advOpen;
-      document.getElementById('advancedDrawer').classList.toggle('hidden', !state.advOpen);
-      document.getElementById('toggleAdvBtn').setAttribute('aria-expanded', String(state.advOpen));
+    // Deck Rank Switcher (#1 / #2 / #3 / #4 / Dual)
+    document.querySelectorAll('#deckRankSwitcher .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.activeDeckRank = btn.dataset.rank;
+        document.querySelectorAll('#deckRankSwitcher .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+        document.getElementById('dualControls').classList.toggle('hidden', state.activeDeckRank !== 'dual');
+        recalculate();
+      });
     });
 
-    // Advanced track fields
+    document.getElementById('dualLeftSelect').addEventListener('change', (ev) => { state.dualLeft = ev.target.value; recalculate(); });
+    document.getElementById('dualRightSelect').addEventListener('change', (ev) => { state.dualRight = ev.target.value; recalculate(); });
+
+    // Custom track inputs inside Track Modal
     const trackFields = [
       ['trackSelect', 'trackId', Number],
       ['distanceInput', 'distance', Number],
@@ -222,46 +250,44 @@
     ];
     for (const [id, key, cast] of trackFields) {
       document.getElementById(id).addEventListener('change', (ev) => {
+        state.presetKey = 'custom';
         state.track[key] = cast(ev.target.value);
         if (key === 'distance' || key === 'lateToFinalCorner') {
           const lateStart = Math.round(state.track.distance * 2 / 3);
           state.track.finalCornerRemain = Math.max(0, state.track.distance - (lateStart + (state.track.lateToFinalCorner || 0)));
         }
+        renderPresetGrid();
         recalculate();
       });
     }
 
-    // Stamina mode
-    document.querySelectorAll('#staminaGroup .seg-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        state.staminaMode = btn.dataset.stam;
-        syncQuickButtons();
-        recalculate();
-      });
-    });
-
+    // Condition modal events
     document.getElementById('friendSelect').addEventListener('change', (ev) => {
       state.friendCardId = ev.target.value;
       saveStoredSettings();
       recalculate();
     });
-
+    document.querySelectorAll('#staminaGroup .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.staminaMode = btn.dataset.stam;
+        syncQuickControls();
+        recalculate();
+      });
+    });
     document.getElementById('extraExcludeSelect').addEventListener('change', (ev) => {
-      const name = ev.target.value;
-      if (name && !state.excludeCharaNames.includes(name)) {
-        state.excludeCharaNames.push(name);
+      const n = ev.target.value;
+      if (n && !state.excludeCharaNames.includes(n)) {
+        state.excludeCharaNames.push(n);
         renderExcludeChips();
         recalculate();
       }
       ev.target.value = '';
     });
-
     document.getElementById('clearExclBtn').addEventListener('click', () => {
       state.excludeCharaNames = [];
       renderExcludeChips();
       recalculate();
     });
-
     innateSel.addEventListener('change', () => {
       state.innatePresetKey = innateSel.value;
       const p = E.ACE_INNATE_PRESETS.find(x => x.key === innateSel.value);
@@ -269,93 +295,45 @@
       renderInnateChips();
       recalculate();
     });
-
     document.getElementById('allowBorrowToggle').checked = state.allowBorrow;
     document.getElementById('allowSrToggle').checked = state.allowSR;
-
     document.getElementById('allowBorrowToggle').addEventListener('change', (ev) => {
-      state.allowBorrow = ev.target.checked;
-      saveStoredSettings();
-      recalculate();
+      state.allowBorrow = ev.target.checked; saveStoredSettings(); recalculate();
     });
     document.getElementById('allowSrToggle').addEventListener('change', (ev) => {
-      state.allowSR = ev.target.checked;
-      saveStoredSettings();
-      recalculate();
+      state.allowSR = ev.target.checked; saveStoredSettings(); recalculate();
     });
-
     document.getElementById('clearPinsBtn').addEventListener('click', () => {
-      state.pinnedSkills = [];
-      recalculate();
+      state.pinnedSkills = []; recalculate();
     });
 
-    // Top Navigation Tabs
-    document.querySelectorAll('.nav-tab').forEach(btn => {
-      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    // Box Tab Events
+    document.querySelectorAll('#boxRaritySeg .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.boxRarityFilter = btn.dataset.rar;
+        document.querySelectorAll('#boxRaritySeg .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+        renderBoxWall();
+      });
     });
-
-    document.getElementById('copySummaryBtn').addEventListener('click', copyStreamSummary);
-
-    // Deck view mode
-    document.getElementById('modeSingleBtn').addEventListener('click', () => {
-      state.deckViewMode = 'single';
-      document.getElementById('modeSingleBtn').classList.add('active');
-      document.getElementById('modeDualBtn').classList.remove('active');
-      document.getElementById('dualControls').classList.add('hidden');
-      recalculate();
+    ['boxSearchInput', 'boxSortSelect', 'boxOwnedOnlyCheck'].forEach(id => {
+      document.getElementById(id).addEventListener(id.includes('Input') ? 'input' : 'change', renderBoxWall);
     });
-    document.getElementById('modeDualBtn').addEventListener('click', () => {
-      state.deckViewMode = 'dual';
-      document.getElementById('modeDualBtn').classList.add('active');
-      document.getElementById('modeSingleBtn').classList.remove('active');
-      document.getElementById('dualControls').classList.remove('hidden');
-      recalculate();
-    });
-
-    document.getElementById('dualLeftSelect').addEventListener('change', (ev) => { state.dualLeft = ev.target.value; recalculate(); });
-    document.getElementById('dualRightSelect').addEventListener('change', (ev) => { state.dualRight = ev.target.value; recalculate(); });
-
-    // Lookup sub-switch
-    document.getElementById('lookupSkillsBtn').addEventListener('click', () => {
-      state.lookupMode = 'skills';
-      document.getElementById('lookupSkillsBtn').classList.add('active');
-      document.getElementById('lookupCardsBtn').classList.remove('active');
-      document.getElementById('lookupSkillsPane').classList.remove('hidden');
-      document.getElementById('lookupCardsPane').classList.add('hidden');
-      renderSkillsTab();
-    });
-    document.getElementById('lookupCardsBtn').addEventListener('click', () => {
-      state.lookupMode = 'cards';
-      document.getElementById('lookupCardsBtn').classList.add('active');
-      document.getElementById('lookupSkillsBtn').classList.remove('active');
-      document.getElementById('lookupCardsPane').classList.remove('hidden');
-      document.getElementById('lookupSkillsPane').classList.add('hidden');
-      renderCardsTab();
-    });
-
-    // Box Tab Filters & Actions
-    ['boxSearchInput', 'boxRaritySelect', 'boxTypeSelect', 'boxSortSelect', 'boxOwnedOnlyCheck'].forEach(id => {
-      document.getElementById(id).addEventListener(id.includes('Input') ? 'input' : 'change', renderBoxTab);
-    });
-
     document.getElementById('boxApplyAndGoBtn').addEventListener('click', () => {
-      if (ownedCardIds.size === 0) { showToast('請先勾選幾張支援卡！'); return; }
+      if (ownedCardIds.size === 0) { showToast('請先點選幾張擁有的卡面！'); return; }
       state.useBox = true;
       saveStoredSettings();
-      syncQuickButtons();
+      syncQuickControls();
       switchTab('decks');
       recalculate();
-      showToast(`已切換為「我的卡庫（${ownedCardIds.size}張）」並重算！`);
+      showToast(`已套用我的卡庫（${ownedCardIds.size}張）！`);
     });
-
     document.getElementById('boxSelectVisibleBtn').addEventListener('click', () => {
       const list = getFilteredBoxCards();
       for (const ce of list) ownedCardIds.add(ce.card.id);
       saveStoredBox();
       recalculate();
-      showToast(`已全選目前顯示的 ${list.length} 張卡`);
+      showToast(`已全選本頁 ${list.length} 張卡`);
     });
-
     document.getElementById('boxSelectAllSrBtn').addEventListener('click', () => {
       let n = 0;
       for (const c of db.cards) if (c.rarity === 'SR') { ownedCardIds.add(c.id); n++; }
@@ -363,18 +341,16 @@
       recalculate();
       showToast(`已全選所有 SR（${n}張）`);
     });
-
     document.getElementById('boxClearAllBtn').addEventListener('click', () => {
-      if (!ownedCardIds.size || !confirm('確定清空已勾選的全部支援卡嗎？')) return;
+      if (!ownedCardIds.size || !confirm('確定清空全部已選卡庫嗎？')) return;
       ownedCardIds.clear();
       state.useBox = false;
       saveStoredBox();
       saveStoredSettings();
-      syncQuickButtons();
+      syncQuickControls();
       recalculate();
       showToast('已清空卡庫');
     });
-
     document.getElementById('boxExportBtn').addEventListener('click', () => {
       const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), ownedCardIds: Array.from(ownedCardIds) }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
@@ -382,9 +358,8 @@
       a.download = `umaspark_box_${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(a.href);
-      showToast('已匯出卡庫備份 JSON');
+      showToast('已下載卡庫備份 JSON');
     });
-
     document.getElementById('boxImportBtn').addEventListener('click', () => document.getElementById('boxImportInput').click());
     document.getElementById('boxImportInput').addEventListener('change', (ev) => {
       const f = ev.target.files[0];
@@ -404,7 +379,7 @@
       ev.target.value = '';
     });
 
-    // Doctor Tab Buttons
+    // Doctor Tab Events
     document.getElementById('loadImg4Btn').addEventListener('click', () => {
       state.doctorSlotIds = ['30257', '30134', '30032', '30242', '30233', '30082'];
       recalculate();
@@ -421,22 +396,85 @@
       recalculate();
     });
 
-    // Lookup Table Filters
+    // Explorer Mode
+    document.getElementById('expSkillsBtn').addEventListener('click', () => {
+      state.explorerMode = 'skills';
+      document.getElementById('expSkillsBtn').classList.add('active');
+      document.getElementById('expCardsBtn').classList.remove('active');
+      document.getElementById('expSkillsPane').classList.remove('hidden');
+      document.getElementById('expCardsPane').classList.add('hidden');
+      renderSkillExplorer();
+    });
+    document.getElementById('expCardsBtn').addEventListener('click', () => {
+      state.explorerMode = 'cards';
+      document.getElementById('expCardsBtn').classList.add('active');
+      document.getElementById('expSkillsBtn').classList.remove('active');
+      document.getElementById('expCardsPane').classList.remove('hidden');
+      document.getElementById('expSkillsPane').classList.add('hidden');
+      renderCardRankGrid();
+    });
     ['skillSearchInput', 'skillTierSelect', 'skillCatSelect'].forEach(id => {
-      document.getElementById(id).addEventListener(id.includes('Input') ? 'input' : 'change', renderSkillsTab);
+      document.getElementById(id).addEventListener(id.includes('Input') ? 'input' : 'change', renderSkillExplorer);
     });
     ['cardSearchInput', 'cardRaritySelect', 'cardTypeSelect', 'cardOwnedOnlyCheck'].forEach(id => {
-      document.getElementById(id).addEventListener(id.includes('Input') ? 'input' : 'change', renderCardsTab);
+      document.getElementById(id).addEventListener(id.includes('Input') ? 'input' : 'change', renderCardRankGrid);
     });
 
-    // Picker Modal
-    document.getElementById('closePickerBtn').addEventListener('click', closePicker);
-    document.getElementById('pickerModal').addEventListener('click', (ev) => { if (ev.target.id === 'pickerModal') closePicker(); });
+    // Picker Filters
     ['pickerSearchInput', 'pickerTypeSelect', 'pickerOwnedOnly'].forEach(id => {
-      document.getElementById(id).addEventListener(id.includes('Input') ? 'input' : 'change', renderPickerList);
+      document.getElementById(id).addEventListener(id.includes('Input') ? 'input' : 'change', renderPickerGrid);
     });
 
+    document.getElementById('copySummaryBtn').addEventListener('click', copyStreamSummary);
     initCsvModal();
+  }
+
+  function openModal(id) { document.getElementById(id).classList.add('open'); }
+  function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+  function renderPresetGrid() {
+    const grid = document.getElementById('presetGrid');
+    grid.innerHTML = E.COURSE_PRESETS.map(p => {
+      const act = state.presetKey === p.key;
+      const [name, rest] = p.label.split('｜');
+      return `
+        <button type="button" class="preset-card ${act ? 'active' : ''}" data-preset="${esc(p.key)}">
+          <div style="font-weight:700; font-size:13px; color:var(--text-1);">${esc(name)}</div>
+          <div style="font-size:11.5px; color:var(--text-2); margin-top:2px;">${esc(rest || '')}</div>
+        </button>
+      `;
+    }).join('');
+    grid.querySelectorAll('.preset-card').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = E.COURSE_PRESETS.find(x => x.key === btn.dataset.preset);
+        if (!p) return;
+        state.presetKey = p.key;
+        state.track = { ...p };
+        state.style = p.defaultStyle;
+        state.staminaMode = p.defaultStaminaMode;
+        syncTrackInputs();
+        syncQuickControls();
+        renderPresetGrid();
+        closeModal('trackModal');
+        recalculate();
+      });
+    });
+  }
+
+  function renderBoxTypeIcons() {
+    const wrap = document.getElementById('boxTypeIcons');
+    const types = ['速度', '持久力', '力量', '意志力', '智力', '友人', '團隊'];
+    wrap.innerHTML = `<button type="button" class="type-filter-btn type-filter-all active" data-t="ALL">全部</button>` +
+      types.map(t =>
+        `<button type="button" class="type-filter-btn" data-t="${esc(t)}" title="${esc(t)}"><img referrerpolicy="no-referrer" src="${TYPE_ICON_URL[t]}" alt="${esc(t)}"></button>`
+      ).join('');
+    wrap.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.boxTypeFilter = btn.dataset.t;
+        wrap.querySelectorAll('button').forEach(b => b.classList.toggle('active', b === btn));
+        renderBoxWall();
+      });
+    });
   }
 
   function populateFriendDropdown() {
@@ -444,14 +482,14 @@
     const friends = db.cards
       .filter(c => (c.type === '友人' || c.type === '團隊') && c.rarity === 'SSR')
       .sort((a, b) => (b.twDate || '').localeCompare(a.twDate || ''));
-    sel.innerHTML = `<option value="">友人卡：不綁定（6 自由格）</option>` +
-      friends.map(c => `<option value="${esc(c.id)}">友人卡：${esc(c.name)} [${esc(c.title)}]</option>`).join('');
+    sel.innerHTML = `<option value="">不綁定（6 張自由格）</option>` +
+      friends.map(c => `<option value="${esc(c.id)}">${esc(c.name)} [${esc(c.title)}]</option>`).join('');
     sel.value = friends.some(c => c.id === state.friendCardId) ? state.friendCardId : '';
   }
 
   function populateCharaDropdowns() {
     const opts = db.allCharacterNames.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
-    document.getElementById('extraExcludeSelect').innerHTML = `<option value="">＋ 排除其他種馬角色...</option>` + opts;
+    document.getElementById('extraExcludeSelect').innerHTML = `<option value="">＋ 加入其他角色排除...</option>` + opts;
     document.getElementById('dualLeftSelect').innerHTML = `<option value="">不排除任何角色</option>` + opts;
     document.getElementById('dualRightSelect').innerHTML = `<option value="">不排除任何角色</option>` + opts;
     document.getElementById('dualLeftSelect').value = state.dualLeft;
@@ -473,17 +511,10 @@
     document.getElementById('lateDelayInput').value = String(t.lateToFinalCorner || 0);
   }
 
-  function syncQuickButtons() {
-    document.querySelectorAll('#styleGroup .seg-btn').forEach(b => {
-      b.classList.toggle('active-accent', Number(b.dataset.style) === state.style);
-    });
-    document.querySelectorAll('#sourceGroup .seg-btn').forEach(b => {
-      const isBox = b.dataset.src === 'box';
-      b.classList.toggle('active-accent', isBox === state.useBox);
-    });
-    document.querySelectorAll('#staminaGroup .seg-btn').forEach(b => {
-      b.classList.toggle('active', b.dataset.stam === state.staminaMode);
-    });
+  function syncQuickControls() {
+    document.querySelectorAll('#styleGroup .seg-btn').forEach(b => b.classList.toggle('active-emerald', Number(b.dataset.style) === state.style));
+    document.querySelectorAll('#sourceGroup .seg-btn').forEach(b => b.classList.toggle('active-emerald', (b.dataset.src === 'box') === state.useBox));
+    document.querySelectorAll('#staminaGroup .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.stam === state.staminaMode));
   }
 
   function renderExcludeChips() {
@@ -491,7 +522,7 @@
     const allShow = Array.from(new Set([...QUICK_LINEAGE_CHARAS, ...state.excludeCharaNames]));
     wrap.innerHTML = allShow.map(name => {
       const act = state.excludeCharaNames.includes(name);
-      return `<button type="button" class="chip chip-btn ${act ? 'active' : ''}" data-excl="${esc(name)}">${act ? '✕ ' : ''}${esc(name)}</button>`;
+      return `<button type="button" class="cov-pill ${act ? 'cov-miss' : ''}" style="${act ? '' : 'background:var(--bg-elevated);color:var(--text-2);border:1px solid var(--border);cursor:pointer;'}" data-excl="${esc(name)}">${act ? '✕ ' : ''}${esc(name)}</button>`;
     }).join('');
     wrap.querySelectorAll('button').forEach(b => {
       b.addEventListener('click', () => {
@@ -508,11 +539,11 @@
   function renderInnateChips() {
     const wrap = document.getElementById('innateChips');
     if (!state.innateSkills.length) {
-      wrap.innerHTML = `<span class="text-muted" style="font-size:12px;">未設定</span>`;
+      wrap.innerHTML = `<span class="text-muted" style="font-size:12px;">無（全部白技以標準權重計算）</span>`;
       return;
     }
     wrap.innerHTML = state.innateSkills.map(sk =>
-      `<button type="button" class="chip chip-btn active" data-innate="${esc(sk)}">✕ ${esc(sk)}</button>`
+      `<button type="button" class="cov-pill cov-pin" data-innate="${esc(sk)}">✕ ${esc(sk)}</button>`
     ).join('');
     wrap.querySelectorAll('button').forEach(b => {
       b.addEventListener('click', () => {
@@ -541,216 +572,212 @@
       b.classList.toggle('active', act);
       b.setAttribute('aria-selected', String(act));
     });
-    document.querySelectorAll('.tab-panel').forEach(p => {
-      p.classList.toggle('hidden', p.id !== `tab-${tabId}`);
-    });
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('hidden', p.id !== `tab-${tabId}`));
     renderActiveTab();
   }
 
   // =========================================================================
-  // Renderers
+  // Master Renderers
   // =========================================================================
   function renderAll() {
     if (!latestCalc) return;
-    document.getElementById('dataMetaBadge').textContent = `0 Token・台服至 ${db.latestTwDate}`;
+    document.getElementById('dataMetaBadge').textContent = `0 Token · 台服 ${db.latestTwDate}`;
     document.getElementById('tabBoxCount').textContent = String(ownedCardIds.size);
     document.getElementById('srcBoxBtn').textContent = `我的卡庫 (${ownedCardIds.size})`;
-    syncQuickButtons();
+    syncQuickControls();
 
-    // Quiet 1-line summary
+    // Update Context Ribbon Track Text
+    const t = state.track;
+    const tName = (E.TRACKS.find(x => x.id === t.trackId) || {}).name || '';
+    const gName = t.groundType === 1 ? '草地' : '沙地';
+    const rName = t.rotation === 1 ? '順時針' : '逆時針';
+    const sName = { 1: '春天', 2: '夏天', 3: '秋天', 4: '冬天' }[t.season];
+    const wName = { 1: '晴天', 2: '陰天', 3: '雨天', 4: '雪天' }[t.weather];
+    const cName = { 1: '良好', 2: '稍重', 3: '重', 4: '不良' }[t.groundCond];
+    const downTag = { cross_late: '下坡跨終盤', late_early: '終盤下坡', mid: '中盤下坡', none: '無下坡' }[t.downhillZone];
+    const presetObj = E.COURSE_PRESETS.find(p => p.key === state.presetKey);
+    const raceTitle = presetObj ? presetObj.label.split('｜')[0] + '｜' : '';
+
+    document.getElementById('ribbonTrackTitle').textContent = `${raceTitle}${tName} ${gName} ${t.distance}m`;
+    document.getElementById('ribbonTrackSub').textContent = `${rName} · ${sName} · ${wName} · ${cName} · ${downTag}`;
+
+    // Condition summary button text
     const fCard = state.friendCardId ? db.cardById.get(state.friendCardId) : null;
-    const stamLabel = { abundant: '耐力充裕', normal: '耐力剛好', tight: '高耐需' }[state.staminaMode];
-    const parts = [
-      `友人：${fCard ? fCard.name : '無'}`,
-      stamLabel,
-      state.innateSkills.length ? `自帶降權 ${state.innateSkills.length} 技` : '無自帶降權',
-      state.excludeCharaNames.length ? `排除：${state.excludeCharaNames.join('、')}` : null,
-      state.useBox ? (state.allowBorrow ? '卡庫＋1租借格' : '純自備卡庫') : null,
+    const condParts = [
+      fCard ? `友人：${fCard.name}` : '無綁定友人',
+      state.excludeCharaNames.length ? `排除：${state.excludeCharaNames.join('/')}` : null,
+      state.innateSkills.length ? `自帶降權(${state.innateSkills.length})` : null,
     ].filter(Boolean);
-    document.getElementById('activeSummaryLine').innerHTML = parts
-      .map(p => `<span>${esc(p)}</span>`)
-      .join('<span class="summary-dot">·</span>');
+    document.getElementById('condSummaryText').textContent = condParts.join(' · ');
 
-    // Pinned inline
-    const pinWrap = document.getElementById('pinnedInlineWrap');
+    // Pinned Strip
+    const pinStrip = document.getElementById('pinnedStrip');
     if (state.pinnedSkills.length) {
-      pinWrap.classList.remove('hidden');
+      pinStrip.classList.remove('hidden');
       document.getElementById('pinnedChips').innerHTML = state.pinnedSkills.map(sk =>
-        `<button type="button" class="chip chip-btn chip-pin" data-unpin="${esc(sk)}">✕ ${esc(sk)}</button>`
+        `<button type="button" class="cov-pill cov-pin" data-unpin="${esc(sk)}">✕ ${esc(sk)}</button>`
       ).join('');
-      document.querySelectorAll('#pinnedChips button').forEach(b => {
-        b.addEventListener('click', () => togglePinSkill(b.dataset.unpin));
-      });
+      document.querySelectorAll('#pinnedChips button').forEach(b => b.addEventListener('click', () => togglePinSkill(b.dataset.unpin)));
     } else {
-      pinWrap.classList.add('hidden');
+      pinStrip.classList.add('hidden');
     }
 
-    document.getElementById('calcSpeedHint').textContent =
+    document.getElementById('calcMetaText').textContent =
       `有效白技 ${latestCalc.skillEval.scoredList.length} 項 · 避坑 ${latestCalc.skillEval.trapList.length} 項 · ${latestCalc.elapsedMs} ms`;
 
     renderActiveTab();
   }
 
   function renderActiveTab() {
-    if (state.activeTab === 'decks') renderDecksTab();
-    else if (state.activeTab === 'box') renderBoxTab();
+    if (state.activeTab === 'decks') renderDecksStage();
+    else if (state.activeTab === 'box') renderBoxWall();
     else if (state.activeTab === 'doctor') renderDoctorTab();
-    else if (state.activeTab === 'lookup') {
-      if (state.lookupMode === 'skills') renderSkillsTab();
-      else renderCardsTab();
+    else if (state.activeTab === 'explorer') {
+      if (state.explorerMode === 'skills') renderSkillExplorer();
+      else renderCardRankGrid();
     }
   }
 
-  // -------------------------------------------------------------------------
-  // Tab 1: Recommended Decks (Clean Primary + Collapsible Alternatives)
-  // -------------------------------------------------------------------------
-  function renderTile(ce, borrowedIds) {
+  // =========================================================================
+  // Shared Full-Art Support Card Component
+  // =========================================================================
+  function renderArtCardHtml(ce, options) {
     const c = ce.card;
     const isFriend = c.type === '友人' || c.type === '團隊';
-    const isBorrowed = borrowedIds && borrowedIds.includes(c.id);
+    const isBorrowed = options && options.borrowedIds && options.borrowedIds.includes(c.id);
     const isOwned = ownedCardIds.has(c.id);
 
-    // Show ONLY top 3 key skills per card to stay ultra clean!
     const topHints = ce.goodHints.slice(0, 3);
     const extraEvt = ce.goodEvents.find(e => !e.alreadyHint);
-
-    const statusBadge = isBorrowed
-      ? `<span class="badge-soft badge-amber">租借</span>`
-      : (isOwned
-          ? `<span class="badge-soft badge-emerald">已擁有</span>`
-          : `<span class="tabular">${isFriend ? '劇本' : `${ce.hitCount}/${ce.poolSize}`}</span>`);
+    const typeIcon = TYPE_ICON_URL[c.type] || '';
 
     return `
-      <div class="support-tile ${isBorrowed ? 'is-borrowed' : ''}" title="${esc(c.fullName)}｜靈感Lv+${c.stats.hintLv} 靈感率+${c.stats.hintRate}%">
-        <div class="type-bar bar-${esc(c.type)}"></div>
-        <div class="tile-top">
-          <span class="tile-type-label"><span class="type-dot dot-${esc(c.type)}"></span>${esc(c.type)} ${esc(c.rarity)}</span>
-          ${statusBadge}
+      <div class="art-card ${isBorrowed ? 'is-borrowed' : ''} ${isOwned && !isBorrowed ? 'is-owned-glow' : ''}" data-inspect-id="${esc(c.id)}">
+        <div class="art-frame">
+          <img class="art-img" referrerpolicy="no-referrer" loading="lazy" src="${cardArtUrl(c.id)}" alt="${esc(c.fullName)}" onerror="this.onerror=null;this.src='${cardThumbUrl(c.id)}';" />
+          <div class="art-top-left">
+            <span class="rarity-chip rarity-${esc(c.rarity)}">${esc(c.rarity)}</span>
+            ${isBorrowed ? `<span class="ribbon-borrow">好友租借</span>` : (isOwned ? `<span class="ribbon-owned">✓ 已擁有</span>` : '')}
+          </div>
+          ${typeIcon ? `<div class="art-type-icon" title="${esc(c.type)}"><img referrerpolicy="no-referrer" src="${typeIcon}" alt="${esc(c.type)}" /></div>` : ''}
+          <div class="art-scrim">
+            <div class="art-name">${esc(c.name)}</div>
+            <div class="art-title">${esc(c.title)}</div>
+          </div>
         </div>
-        <div>
-          <div class="tile-name">${esc(c.name)}</div>
-          <div class="tile-sub">${esc(c.title)}</div>
-        </div>
-        <div class="tile-skills">
-          ${topHints.map(h => `<div class="tile-sk ${h.tier === 'T0' ? 't0' : ''}"><span>${esc(h.name)}</span></div>`).join('')}
-          ${extraEvt ? `<div class="tile-sk evt"><span>事：${esc(extraEvt.white)}${extraEvt.isGold ? ' ★' : ''}</span></div>` : ''}
-          ${!topHints.length && !extraEvt ? `<div class="tile-sk text-muted"><span>劇本強化／事件</span></div>` : ''}
+        <div class="art-skills-bar">
+          ${topHints.map(h => `<div class="art-sk-line ${h.tier === 'T0' ? 't0' : ''}"><span>${esc(h.name)}</span></div>`).join('')}
+          ${extraEvt ? `<div class="art-sk-line evt"><span>事：${esc(extraEvt.white)}${extraEvt.isGold ? ' ★' : ''}</span></div>` : ''}
+          ${!topHints.length && !extraEvt ? `<div class="art-sk-line text-muted"><span>${isFriend ? '劇本強化／事件' : '點卡看詳情'}</span></div>` : ''}
         </div>
       </div>
     `;
   }
 
-  function renderDeckCard(deck, title, isPrimary, coreTotal) {
+  function bindCardInspectClicks(rootEl) {
+    rootEl.querySelectorAll('[data-inspect-id]').forEach(el => {
+      el.addEventListener('click', () => openCardDetailModal(el.dataset.inspectId));
+    });
+  }
+
+  // =========================================================================
+  // TAB 1: Hero 6-Card Deck Showcase
+  // =========================================================================
+  function renderSingleDeckStage(deck, heading, coreTotal) {
     const idsStr = deck.cards.map(x => x.card.id).join(',');
-    const hitText = deck.hitCores.map(sk => {
-      const src = deck.skillSources.get(sk.name);
-      const tag = src && src.hintCount >= 2 ? `×${src.hintCount}` : (src && src.evtGold ? '★' : '');
-      return `${sk.name}${tag}`;
-    }).join('、');
-
     return `
-      <article class="card-panel ${isPrimary ? 'primary-deck' : ''}" style="margin-bottom:14px;">
-        <div class="section-head" style="margin-bottom:14px;">
+      <div class="deck-stage" style="margin-bottom:16px;">
+        <div class="deck-stage-head">
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-            <strong style="font-size:15px;">${esc(title)}</strong>
-            <span class="badge-soft badge-emerald tabular">核心 ${deck.hitCores.length} / ${coreTotal}</span>
-            <span class="badge-soft badge-muted tabular">總分 ${deck.total} · ${deck.coveredSkillCount} 種白技</span>
+            <strong style="font-size:16px;">${esc(heading)}</strong>
+            <span class="badge badge-emerald tabular">核心覆蓋 ${deck.hitCores.length} / ${coreTotal}</span>
+            <span class="badge badge-muted tabular">評分 ${deck.total} · 共 ${deck.coveredSkillCount} 種有效白技</span>
           </div>
-          <button type="button" class="btn btn-xs btn-ghost send-doctor-btn" data-ids="${esc(idsStr)}">帶入體檢</button>
+          <button type="button" class="btn btn-xs btn-ghost send-doctor-btn" data-ids="${esc(idsStr)}">帶入配卡體檢</button>
         </div>
 
-        <div class="deck-grid">
-          ${deck.cards.map(ce => renderTile(ce, deck.borrowedIds)).join('')}
+        <div class="deck-cards-row">
+          ${deck.cards.map(ce => renderArtCardHtml(ce, { borrowedIds: deck.borrowedIds })).join('')}
         </div>
 
-        <div class="deck-footer">
-          <div class="cov-row">
-            <span class="cov-label text-emerald">已涵蓋核心</span>
-            <span style="color:var(--text-secondary); line-height:1.6;">${esc(hitText) || '無'}</span>
-          </div>
-          ${deck.missCores.length ? `
-            <div class="cov-row">
-              <span class="cov-label text-rose">未涵蓋核心</span>
-              <div class="chip-wrap">
-                ${deck.missCores.map(sk =>
-                  `<button type="button" class="miss-btn pin-trigger-btn" data-pin="${esc(sk.name)}" title="點擊釘選必拿，立即重算">＋ ${esc(sk.name)}</button>`
-                ).join('')}
-              </div>
+        <div class="insight-grid">
+          <div class="insight-box">
+            <div class="insight-title">
+              <span class="text-emerald">已覆蓋核心白因子（${deck.hitCores.length}）</span>
+              <span style="font-size:11px; color:var(--text-3);">×2 = 雙卡疊出 · ★ = 金技雙倍白因子率</span>
             </div>
-          ` : ''}
+            <div class="chip-wrap">
+              ${deck.hitCores.map(sk => {
+                const src = deck.skillSources.get(sk.name);
+                const extra = src && src.hintCount >= 2 ? ` ×${src.hintCount}` : (src && src.evtGold ? ' ★' : '');
+                return `<span class="cov-pill cov-hit">${esc(sk.name)}${extra}</span>`;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="insight-box">
+            <div class="insight-title">
+              <span class="text-rose">未涵蓋核心（點擊可直接釘選補齊）</span>
+            </div>
+            <div class="chip-wrap">
+              ${deck.missCores.length
+                ? deck.missCores.map(sk => `<button type="button" class="cov-pill cov-miss pin-trigger-btn" data-pin="${esc(sk.name)}">＋ 釘選 ${esc(sk.name)}</button>`).join('')
+                : `<span class="text-emerald" style="font-size:12.5px; font-weight:600;">全部 ${coreTotal} 項核心白因子 100% 覆蓋！</span>`
+              }
+            </div>
+          </div>
         </div>
-      </article>
+      </div>
     `;
   }
 
-  function renderDecksTab() {
-    const container = document.getElementById('decksContainer');
+  function renderDecksStage() {
+    const container = document.getElementById('decksStageContainer');
     const { skillEval, singleRes, dualRes } = latestCalc;
     const coreTotal = skillEval.coreTargets.length;
 
-    if (state.deckViewMode === 'single') {
-      if (!singleRes.decks.length) {
-        container.innerHTML = `<div class="card-panel" style="text-align:center; padding:40px; color:var(--text-secondary);">${esc(singleRes.warning || '目前卡庫內沒有足夠的可用支援卡。')}</div>`;
+    if (state.activeDeckRank !== 'dual') {
+      const idx = Number(state.activeDeckRank) || 0;
+      const deck = singleRes.decks[idx] || singleRes.decks[0];
+      if (!deck) {
+        container.innerHTML = `<div class="deck-stage" style="text-align:center; padding:48px; color:var(--text-2);">${esc(singleRes.warning || '目前卡庫沒有足夠的可用支援卡，請到「我的卡庫」勾選卡片或開啟好友租借格。')}</div>`;
         return;
       }
-      const primary = singleRes.decks[0];
-      const alts = singleRes.decks.slice(1);
       let html = '';
       if (singleRes.warning) {
-        html += `<div class="card-panel" style="margin-bottom:14px; padding:12px 16px; border-color:rgba(245,158,11,0.4); color:#fcd34d; font-size:13px;">${esc(singleRes.warning)}</div>`;
+        html += `<div style="margin-bottom:12px; padding:10px 14px; border-radius:10px; background:var(--amber-soft); color:#fcd34d; font-size:12.5px;">${esc(singleRes.warning)}</div>`;
       }
-      html += renderDeckCard(primary, '最佳推薦配卡 #1', true, coreTotal);
-      if (alts.length) {
-        html += `
-          <details class="alt-decks-details">
-            <summary>
-              <span>展開其他 ${alts.length} 套備選配卡（分數相近的替代組合）</span>
-              <span style="font-size:12px; color:var(--text-muted);">點擊展開</span>
-            </summary>
-            ${alts.map((d, i) => renderDeckCard(d, `備選配卡 #${i + 2}`, false, coreTotal)).join('')}
-          </details>
-        `;
-      }
+      html += renderSingleDeckStage(deck, idx === 0 ? '最佳推薦配卡 #1（點擊任意卡面看完整技能）' : `備選配卡 #${idx + 1}`, coreTotal);
       container.innerHTML = html;
     } else {
       if (!dualRes || !dualRes.deckA) {
-        container.innerHTML = `<div class="card-panel" style="text-align:center; padding:40px; color:var(--text-secondary);">卡片數量不足，無法產生左右互補配卡。</div>`;
+        container.innerHTML = `<div class="deck-stage" style="text-align:center; padding:48px; color:var(--text-2);">可用卡片不足，無法產生雙套互補配卡。</div>`;
         return;
       }
       let html = `
-        <div class="card-panel" style="margin-bottom:16px;">
-          <div class="section-head" style="margin-bottom:10px;">
-            <strong>左右家系合體覆蓋總覽</strong>
+        <div class="insight-box" style="margin-bottom:16px; background:var(--bg-surface);">
+          <div class="insight-title">
+            <span style="font-size:14px;">左右家系合體覆蓋總覽</span>
             <div style="display:flex; gap:8px;">
-              <span class="badge-soft badge-emerald tabular">聯集核心 ${dualRes.unionCoreHitCount} / ${dualRes.totalCoreCount}</span>
-              <span class="badge-soft badge-muted tabular">共 ${dualRes.unionCoveredCount} 種有效白技</span>
+              <span class="badge badge-emerald tabular">聯集核心 ${dualRes.unionCoreHitCount} / ${dualRes.totalCoreCount}</span>
+              <span class="badge badge-cyan tabular">共 ${dualRes.unionCoveredCount} 種有效白技</span>
             </div>
           </div>
-          <div style="display:flex; flex-direction:column; gap:8px;">
-            <div class="cov-row">
-              <span class="cov-label text-amber">雙邊疊加</span>
-              <span style="color:var(--text-primary);">${esc(dualRes.overlapCores.map(s => s.name).join('、')) || '無'}</span>
-            </div>
-            <div class="cov-row">
-              <span class="cov-label text-emerald">左／右補強</span>
-              <span style="color:var(--text-secondary);">左獨有：${esc(dualRes.onlyACores.map(s => s.name).join('、') || '無')} ｜ 右獨有：${esc(dualRes.onlyBCores.map(s => s.name).join('、') || '無')}</span>
-            </div>
-            ${dualRes.unionMissCores.length ? `
-              <div class="cov-row">
-                <span class="cov-label text-rose">皆未涵蓋</span>
-                <div class="chip-wrap">${dualRes.unionMissCores.map(s => `<button type="button" class="miss-btn pin-trigger-btn" data-pin="${esc(s.name)}">＋ ${esc(s.name)}</button>`).join('')}</div>
-              </div>
-            ` : ''}
+          <div style="display:flex; flex-direction:column; gap:8px; font-size:12.5px;">
+            <div><strong class="text-amber">雙邊疊加(高繼承)：</strong><span style="color:var(--text-1);">${esc(dualRes.overlapCores.map(s => s.name).join('、') || '無')}</span></div>
+            <div><strong class="text-emerald">左右各自補強：</strong><span style="color:var(--text-2);">左 A 獨有（${esc(dualRes.onlyACores.map(s => s.name).join('、') || '無')}）｜ 右 B 獨有（${esc(dualRes.onlyBCores.map(s => s.name).join('、') || '無')}）</span></div>
+            ${dualRes.unionMissCores.length ? `<div class="chip-wrap" style="margin-top:2px;"><strong class="text-rose">皆未涵蓋：</strong>${dualRes.unionMissCores.map(s => `<button type="button" class="cov-pill cov-miss pin-trigger-btn" data-pin="${esc(s.name)}">＋ 釘選 ${esc(s.name)}</button>`).join('')}</div>` : ''}
           </div>
         </div>
       `;
-      html += renderDeckCard(dualRes.deckA, `左家系 A（避開：${state.dualLeft || '無'}）`, true, dualRes.totalCoreCount);
+      html += renderSingleDeckStage(dualRes.deckA, `左家系 A（避開：${state.dualLeft || '無'}）`, dualRes.totalCoreCount);
       if (dualRes.deckB) {
-        html += renderDeckCard(dualRes.deckB, `右家系 B 互補套（避開：${state.dualRight || '無'}）`, true, dualRes.totalCoreCount);
+        html += renderSingleDeckStage(dualRes.deckB, `右家系 B 互補套（避開：${state.dualRight || '無'}）`, dualRes.totalCoreCount);
       }
       container.innerHTML = html;
     }
 
+    bindCardInspectClicks(container);
     container.querySelectorAll('.pin-trigger-btn').forEach(b => b.addEventListener('click', () => togglePinSkill(b.dataset.pin)));
     container.querySelectorAll('.send-doctor-btn').forEach(b => {
       b.addEventListener('click', () => {
@@ -761,13 +788,13 @@
     });
   }
 
-  // -------------------------------------------------------------------------
-  // Tab 2: My Box (Clean Spacious Cards)
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // TAB 2: Visual Card Wall — My Support Card Box
+  // =========================================================================
   function getFilteredBoxCards() {
     const q = (document.getElementById('boxSearchInput').value || '').trim().toLowerCase();
-    const rar = document.getElementById('boxRaritySelect').value;
-    const typ = document.getElementById('boxTypeSelect').value;
+    const rar = state.boxRarityFilter;
+    const typ = state.boxTypeFilter;
     const sortBy = document.getElementById('boxSortSelect').value;
     const ownedOnly = document.getElementById('boxOwnedOnlyCheck').checked;
 
@@ -776,10 +803,7 @@
       if (rar !== 'ALL' && c.rarity !== rar) return false;
       if (typ !== 'ALL' && c.type !== typ) return false;
       if (ownedOnly && !ownedCardIds.has(c.id)) return false;
-      if (q) {
-        const hay = `${c.name} ${c.title} ${c.hints.join(' ')} ${c.rawEvents.join(' ')}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
+      if (q && !`${c.name} ${c.title} ${c.hints.join(' ')} ${c.rawEvents.join(' ')}`.toLowerCase().includes(q)) return false;
       return true;
     });
 
@@ -788,43 +812,41 @@
     return list;
   }
 
-  function renderBoxTab() {
-    const grid = document.getElementById('boxGrid');
+  function renderBoxWall() {
+    const wall = document.getElementById('boxWall');
     const list = getFilteredBoxCards();
-    document.getElementById('boxSummaryBadge').textContent = `已選 ${ownedCardIds.size} 張`;
+    document.getElementById('boxSummaryBadge').textContent = `已擁有 ${ownedCardIds.size} 張`;
 
     if (!list.length) {
-      grid.innerHTML = `<div class="card-panel" style="grid-column:1/-1; text-align:center; padding:36px; color:var(--text-muted);">沒有符合條件的支援卡。</div>`;
+      wall.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:44px; color:var(--text-3);">沒有符合篩選條件的支援卡。</div>`;
       return;
     }
 
-    grid.innerHTML = list.map(ce => {
+    wall.innerHTML = list.map(ce => {
       const c = ce.card;
       const owned = ownedCardIds.has(c.id);
-      const previewSkills = ce.goodHints.slice(0, 3).map(h => h.name).join(' · ');
+      const typeIcon = TYPE_ICON_URL[c.type] || '';
       return `
-        <div class="box-card ${owned ? 'owned' : ''}" data-card-id="${esc(c.id)}" role="checkbox" aria-checked="${owned}" tabindex="0">
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-            <span class="tile-type-label" style="font-size:11.5px;">
-              <span class="type-dot dot-${esc(c.type)}"></span>${esc(c.type)} ${esc(c.rarity)}
-              <span class="text-muted tabular" style="margin-left:4px;">${ce.totalScore}分</span>
-            </span>
-            <div class="check-dot" aria-hidden="true">
-              ${owned ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
+        <div class="wall-card ${owned ? 'owned' : ''}" data-card-id="${esc(c.id)}" role="checkbox" aria-checked="${owned}" tabindex="0" title="${esc(c.fullName)}｜本場 ${ce.totalScore} 分">
+          <div class="wall-art-wrap">
+            <img class="wall-art-img" referrerpolicy="no-referrer" loading="lazy" src="${cardArtUrl(c.id)}" alt="${esc(c.fullName)}" onerror="this.onerror=null;this.src='${cardThumbUrl(c.id)}';" />
+            <div class="wall-check" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
             </div>
-          </div>
-          <div>
-            <div class="tile-name">${esc(c.name)}</div>
-            <div class="tile-sub">${esc(c.title)}</div>
-          </div>
-          <div style="font-size:11.5px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-            ${esc(previewSkills || c.rawEvents.slice(0, 2).join(' · ') || '—')}
+            ${typeIcon ? `<div class="art-type-icon"><img referrerpolicy="no-referrer" src="${typeIcon}" alt="${esc(c.type)}" /></div>` : ''}
+            <div class="wall-footer">
+              <div class="wall-name">${esc(c.name)}</div>
+              <div class="wall-meta">
+                <span>${esc(c.rarity)}</span>
+                <span class="tabular ${ce.totalScore >= 80 ? 'text-emerald' : ''}">${ce.totalScore > 0 ? ce.totalScore + '分' : c.type}</span>
+              </div>
+            </div>
           </div>
         </div>
       `;
     }).join('');
 
-    grid.querySelectorAll('.box-card').forEach(el => {
+    wall.querySelectorAll('.wall-card').forEach(el => {
       const toggle = () => {
         const id = el.dataset.cardId;
         if (ownedCardIds.has(id)) ownedCardIds.delete(id);
@@ -837,9 +859,9 @@
     });
   }
 
-  // -------------------------------------------------------------------------
-  // Tab 3: Deck Doctor
-  // -------------------------------------------------------------------------
+  // =========================================================================
+  // TAB 3: Visual Deck Doctor
+  // =========================================================================
   function renderDoctorTab() {
     const slotsEl = document.getElementById('doctorSlots');
     const evalMap = new Map(latestCalc.cardEvals.map(ce => [ce.card.id, ce]));
@@ -847,30 +869,49 @@
     slotsEl.innerHTML = state.doctorSlotIds.map((cid, idx) => {
       const ce = evalMap.get(cid);
       if (!ce) {
-        return `<div class="doctor-slot" data-slot="${idx}"><span class="text-muted" style="font-size:11.5px;">卡槽 ${idx + 1}</span><strong style="color:var(--text-secondary);">＋ 選卡</strong><span></span></div>`;
+        return `
+          <div class="doctor-card" data-slot="${idx}">
+            <div class="doctor-empty">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span style="font-size:12px; font-weight:600;">卡槽 #${idx + 1}</span>
+            </div>
+          </div>
+        `;
       }
       const c = ce.card;
+      const isFriend = c.type === '友人' || c.type === '團隊';
+      const hasWarn = !isFriend && ce.poolSize >= 5 && ce.hitRatio < 0.7;
+      const typeIcon = TYPE_ICON_URL[c.type] || '';
       return `
-        <div class="doctor-slot filled" data-slot="${idx}">
-          <div class="type-bar bar-${esc(c.type)}"></div>
-          <span class="tile-type-label" style="font-size:11px;"><span class="type-dot dot-${esc(c.type)}"></span>${esc(c.type)} ${esc(c.rarity)}</span>
-          <div>
-            <div class="tile-name">${esc(c.name)}</div>
-            <div class="tile-sub">${esc(c.title)}</div>
+        <div class="doctor-card filled ${hasWarn ? 'has-warn' : ''}" data-slot="${idx}">
+          <div class="art-frame">
+            <img class="art-img" referrerpolicy="no-referrer" loading="lazy" src="${cardArtUrl(c.id)}" alt="${esc(c.fullName)}" onerror="this.onerror=null;this.src='${cardThumbUrl(c.id)}';" />
+            <div class="art-top-left">
+              <span class="rarity-chip rarity-${esc(c.rarity)}">${esc(c.rarity)}</span>
+              ${hasWarn ? `<span class="ribbon-borrow" style="background:#f43f5e;color:#fff;">廢技稀釋</span>` : ''}
+            </div>
+            ${typeIcon ? `<div class="art-type-icon"><img referrerpolicy="no-referrer" src="${typeIcon}" alt="${esc(c.type)}" /></div>` : ''}
+            <div class="art-scrim">
+              <div class="art-name">${esc(c.name)}</div>
+              <div class="art-title">${esc(c.title)}</div>
+            </div>
           </div>
-          <div class="text-muted tabular" style="font-size:11px;">命中 ${ce.hitCount}/${ce.poolSize} · ${ce.totalScore}分</div>
+          <div class="art-skills-bar" style="flex-direction:row; justify-content:space-between; align-items:center;">
+            <span class="tabular" style="font-size:11.5px; color:${hasWarn ? '#fda4af' : 'var(--text-2)'};">${isFriend ? '劇本卡' : `命中 ${ce.hitCount}/${ce.poolSize}`}</span>
+            <span style="font-size:11px; color:var(--cyan); font-weight:600;">點此換卡</span>
+          </div>
         </div>
       `;
     }).join('');
 
-    slotsEl.querySelectorAll('.doctor-slot').forEach(el => {
+    slotsEl.querySelectorAll('.doctor-card').forEach(el => {
       el.addEventListener('click', () => openPicker(Number(el.dataset.slot)));
     });
 
     const reportEl = document.getElementById('doctorReport');
     const diag = latestCalc.doctorRes;
     if (!diag) {
-      reportEl.innerHTML = `<div class="card-panel" style="text-align:center; padding:36px; color:var(--text-muted);">點擊上方卡槽選擇 6 張支援卡即可開始體檢。</div>`;
+      reportEl.innerHTML = `<div class="deck-stage" style="text-align:center; padding:36px; color:var(--text-3);">點擊上方 6 個卡槽選取目前卡組即可體檢。</div>`;
       return;
     }
 
@@ -878,48 +919,61 @@
     const coreTotal = latestCalc.skillEval.coreTargets.length;
 
     reportEl.innerHTML = `
-      <div class="card-panel" style="margin-bottom:14px;">
-        <div class="section-head" style="margin-bottom:12px;">
-          <strong>體檢結果</strong>
+      <div class="deck-stage">
+        <div class="deck-stage-head">
+          <strong style="font-size:15px;">體檢診斷與換卡建議</strong>
           <div style="display:flex; gap:8px;">
-            <span class="badge-soft badge-emerald tabular">核心 ${current.hitCores.length} / ${coreTotal}</span>
-            <span class="badge-soft badge-muted tabular">總分 ${current.total} · ${current.coveredSkillCount} 種白技</span>
+            <span class="badge badge-emerald tabular">核心 ${current.hitCores.length} / ${coreTotal}</span>
+            <span class="badge badge-muted tabular">總分 ${current.total} · ${current.coveredSkillCount} 種白技</span>
           </div>
         </div>
 
-        <div class="cov-row" style="margin-bottom:10px;">
-          <span class="cov-label text-rose">缺漏核心</span>
-          <span style="color:#fda4af;">${esc(current.missCores.map(s => s.name).join('、')) || '全部核心已涵蓋！'}</span>
-        </div>
-
-        ${dilutionWarnings.length ? `
-          <div style="margin-top:12px; padding:12px 14px; border-radius:10px; background:var(--rose-soft); border:1px solid rgba(244,63,94,0.25); font-size:12.5px; color:#fecdd3;">
-            <strong style="display:block; margin-bottom:4px;">廢技稀釋提醒</strong>
-            ${dilutionWarnings.map(w => `<div>• ${esc(w.card.fullName)}（有效 ${w.hitCount}/${w.poolSize}）：混入 ${esc(w.badSkills.join('、'))}</div>`).join('')}
+        <div class="insight-grid">
+          <div class="insight-box">
+            <div class="insight-title"><span class="text-rose">目前缺漏核心（${current.missCores.length}）</span></div>
+            <div class="chip-wrap">
+              ${current.missCores.length
+                ? current.missCores.map(s => `<span class="cov-pill cov-miss" style="cursor:default;">${esc(s.name)}</span>`).join('')
+                : `<span class="text-emerald" style="font-size:12.5px;">全部核心已覆蓋！</span>`
+              }
+            </div>
           </div>
-        ` : ''}
-      </div>
 
-      <div class="card-panel">
-        <div class="section-head" style="margin-bottom:12px;">
-          <strong>最划算的單格換卡建議</strong>
-          <span style="font-size:12px; color:var(--text-muted);">${state.useBox ? '搜尋範圍：我的卡庫' : '搜尋範圍：全卡池'}</span>
+          <div class="insight-box">
+            <div class="insight-title"><span class="text-amber">技能池稀釋診斷</span></div>
+            ${dilutionWarnings.length
+              ? dilutionWarnings.map(w => `<div style="font-size:12px; color:#fecdd3; margin-bottom:6px;"><strong>${esc(w.card.name)} [${esc(w.card.title)}]</strong>（${w.hitCount}/${w.poolSize}）混入廢技：${esc(w.badSkills.join('、'))}</div>`).join('')
+              : `<div style="font-size:12.5px; color:var(--text-emerald);">這套卡的技能池都很乾淨，沒有嚴重廢技稀釋！</div>`
+            }
+          </div>
         </div>
+
         <div style="display:flex; flex-direction:column; gap:10px;">
+          <div style="font-size:13px; font-weight:700; color:var(--text-2);">最推薦的單格換卡升級（視覺對照）</div>
           ${swapSuggestions.length ? swapSuggestions.map(sw => `
-            <div class="swap-row">
-              <div>
-                <div style="font-size:13.5px; margin-bottom:3px;">
-                  <span class="badge-soft badge-emerald tabular" style="margin-right:6px;">+${sw.delta}</span>
-                  換掉 <strong>${esc(sw.from.card.name)}</strong> [${esc(sw.from.card.title)}] → <strong class="text-emerald">${esc(sw.to.card.name)}</strong> [${esc(sw.to.card.title)}]
+            <div class="swap-visual-row">
+              <div class="swap-pair">
+                <div class="thumb-sq" title="${esc(sw.from.card.fullName)}">
+                  <img referrerpolicy="no-referrer" src="${cardThumbUrl(sw.from.card.id)}" alt="${esc(sw.from.card.name)}" />
                 </div>
-                <div style="font-size:12px; color:var(--text-muted);">
-                  新增：${esc(sw.gained.map(g => g.name).join('、') || '提升純度與靈感')}${sw.lost.length ? ` ｜ 失去：${esc(sw.lost.map(l => l.name).join('、'))}` : ''}
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+                <div class="thumb-sq ${ownedCardIds.has(sw.to.card.id) ? 'owned-ring' : ''}" title="${esc(sw.to.card.fullName)}">
+                  <img referrerpolicy="no-referrer" src="${cardThumbUrl(sw.to.card.id)}" alt="${esc(sw.to.card.name)}" />
+                </div>
+                <div>
+                  <div style="font-size:13.5px; font-weight:700;">
+                    <span class="badge badge-emerald tabular" style="margin-right:6px;">+${sw.delta} 分</span>
+                    ${esc(sw.from.card.name)} → <span class="text-emerald">${esc(sw.to.card.name)} [${esc(sw.to.card.title)}]</span>
+                  </div>
+                  <div style="font-size:12px; color:var(--text-2); margin-top:2px;">
+                    <span class="text-emerald">新增：</span>${esc(sw.gained.map(g => g.name).join('、') || '提高提示純度')}
+                    ${sw.lost.length ? ` ｜ <span class="text-rose">失去：</span>${esc(sw.lost.map(l => l.name).join('、'))}` : ''}
+                  </div>
                 </div>
               </div>
-              <button type="button" class="btn btn-primary btn-sm apply-swap-btn" data-from="${esc(sw.from.card.id)}" data-to="${esc(sw.to.card.id)}">套用</button>
+              <button type="button" class="btn btn-primary btn-sm apply-swap-btn" data-from="${esc(sw.from.card.id)}" data-to="${esc(sw.to.card.id)}">套用替換</button>
             </div>
-          `).join('') : '<div style="color:var(--text-emerald); font-size:13px;">目前配卡已經接近最佳解！</div>'}
+          `).join('') : `<div style="font-size:13px; color:var(--text-emerald);">這套配卡已達最優水準！</div>`}
         </div>
       </div>
     `;
@@ -927,15 +981,15 @@
     reportEl.querySelectorAll('.apply-swap-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const idx = state.doctorSlotIds.indexOf(btn.dataset.from);
-        if (idx !== -1) { state.doctorSlotIds[idx] = btn.dataset.to; recalculate(); showToast('已套用替換'); }
+        if (idx !== -1) { state.doctorSlotIds[idx] = btn.dataset.to; recalculate(); showToast('已套用換卡！'); }
       });
     });
   }
 
-  // -------------------------------------------------------------------------
-  // Tab 4: Skills & Cards Lookup
-  // -------------------------------------------------------------------------
-  function renderSkillsTab() {
+  // =========================================================================
+  // TAB 4: Master-Detail White Skill & Card Explorer
+  // =========================================================================
+  function renderSkillExplorer() {
     const q = (document.getElementById('skillSearchInput').value || '').trim().toLowerCase();
     const tierF = document.getElementById('skillTierSelect').value;
     const catF = document.getElementById('skillCatSelect').value;
@@ -948,60 +1002,102 @@
       return true;
     });
 
-    const wrap = document.getElementById('skillsTableContainer');
-    if (!list.length) { wrap.innerHTML = `<div style="padding:32px; text-align:center; color:var(--text-muted);">沒有符合條件的技能。</div>`; return; }
+    const listEl = document.getElementById('skillListScroll');
+    if (!list.length) {
+      listEl.innerHTML = `<div style="padding:32px; text-align:center; color:var(--text-3);">沒有符合的技能。</div>`;
+      document.getElementById('skillDetailPane').innerHTML = `<div style="color:var(--text-3);">請選擇左側白因子查看持有卡面。</div>`;
+      return;
+    }
 
-    wrap.innerHTML = `
-      <table class="clean-table">
-        <thead>
-          <tr><th>分級</th><th>白因子名稱</th><th>分類</th><th>評分</th><th>SP</th><th>評分依據</th><th></th></tr>
-        </thead>
-        <tbody>
-          ${list.map(sk => {
-            const pinned = state.pinnedSkills.includes(sk.name);
-            const exp = state.expandedSkillId === sk.id;
-            let detail = '';
-            if (exp) {
-              const hints = (db.hintCardIndex.get(sk.name) || []).filter(c => c.rarity !== 'R');
-              const evts = (db.eventCardIndex.get(sk.name) || []).filter(x => x.card.rarity !== 'R');
-              detail = `
-                <tr><td colspan="7" style="background:var(--bg-input); padding:14px 16px; font-size:12px; color:var(--text-secondary);">
-                  <div style="margin-bottom:8px;">${esc(sk.desc)}</div>
-                  <div><strong>提示卡（${hints.length}）：</strong>${esc(hints.map(c => `${c.name}[${c.title}]`).join('、') || '無')}</div>
-                  ${evts.length ? `<div style="margin-top:4px;"><strong>事件卡（${evts.length}）：</strong>${esc(evts.map(x => `${x.card.name}[${x.card.title}]→${x.raw}`).join('、'))}</div>` : ''}
-                </td></tr>
-              `;
-            }
-            return `
-              <tr class="skill-row" data-sid="${esc(sk.id)}" style="cursor:pointer;">
-                <td><span class="tier-pill tier-${esc(sk.tier)}">${sk.tier === 'INNATE' ? '自帶' : sk.tier === 'TRAP' ? '避坑' : sk.tier}</span></td>
-                <td><strong>${esc(sk.name)}</strong></td>
-                <td class="text-muted">${esc(sk.category)}</td>
-                <td class="tabular"><strong>${sk.score.toFixed(1)}</strong></td>
-                <td class="tabular text-muted">${sk.sp}</td>
-                <td style="color:var(--text-secondary); font-size:12px;">${esc(sk.tags.join(' · '))}</td>
-                <td style="text-align:right;">
-                  ${sk.isTrap ? '' : `<button type="button" class="btn btn-xs ${pinned ? 'btn-primary' : 'btn-ghost'} pin-table-btn" data-pin="${esc(sk.name)}">${pinned ? '已釘選' : '釘選'}</button>`}
-                </td>
-              </tr>
-              ${detail}
-            `;
-          }).join('')}
-        </tbody>
-      </table>
-    `;
+    if (!list.some(s => s.name === state.selectedSkillName)) {
+      state.selectedSkillName = list[0].name;
+    }
 
-    wrap.querySelectorAll('.skill-row').forEach(tr => {
-      tr.addEventListener('click', (ev) => {
-        if (ev.target.closest('.pin-table-btn')) return;
-        state.expandedSkillId = state.expandedSkillId === tr.dataset.sid ? null : tr.dataset.sid;
-        renderSkillsTab();
+    listEl.innerHTML = list.map(sk => {
+      const sel = sk.name === state.selectedSkillName;
+      return `
+        <button type="button" class="skill-item ${sel ? 'selected' : ''}" data-sk="${esc(sk.name)}">
+          <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+            <span class="tier-tag tier-${esc(sk.tier)}">${sk.tier === 'INNATE' ? '自帶' : sk.tier === 'TRAP' ? '避坑' : sk.tier}</span>
+            <div style="min-width:0;">
+              <div style="font-weight:700; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(sk.name)}</div>
+              <div style="font-size:11px; color:var(--text-3);">${esc(sk.category)} · ${sk.sp} SP</div>
+            </div>
+          </div>
+          <strong class="tabular" style="font-size:13.5px; color:${sk.tier === 'T0' ? '#34d399' : 'var(--text-2)'};">${sk.score.toFixed(1)}</strong>
+        </button>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.skill-item').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.selectedSkillName = btn.dataset.sk;
+        renderSkillExplorer();
       });
     });
-    wrap.querySelectorAll('.pin-table-btn').forEach(b => b.addEventListener('click', () => togglePinSkill(b.dataset.pin)));
+
+    // Right Detail Pane with Card Portraits!
+    const sk = list.find(s => s.name === state.selectedSkillName) || list[0];
+    const pinned = state.pinnedSkills.includes(sk.name);
+    const hintHolders = (db.hintCardIndex.get(sk.name) || []).filter(c => c.rarity !== 'R');
+    const evtHolders = (db.eventCardIndex.get(sk.name) || []).filter(x => x.card.rarity !== 'R');
+
+    const renderHolder = (card, subLabel) => {
+      const owned = ownedCardIds.has(card.id);
+      return `
+        <div class="holder-card ${owned ? 'owned' : ''}" data-inspect-id="${esc(card.id)}">
+          <div class="thumb-sq ${owned ? 'owned-ring' : ''}" style="width:46px; height:46px;">
+            <img referrerpolicy="no-referrer" loading="lazy" src="${cardThumbUrl(card.id)}" alt="${esc(card.name)}" />
+          </div>
+          <div style="min-width:0; flex:1;">
+            <div style="font-weight:700; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(card.name)}</div>
+            <div style="font-size:11px; color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(card.title)}</div>
+            <div style="font-size:10.5px; color:${owned ? '#34d399' : 'var(--text-3)'};">${esc(subLabel)}${owned ? ' · ✓已擁有' : ''}</div>
+          </div>
+        </div>
+      `;
+    };
+
+    const detailEl = document.getElementById('skillDetailPane');
+    detailEl.innerHTML = `
+      <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+        <div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="tier-tag tier-${esc(sk.tier)}">${sk.tier === 'INNATE' ? '本體自帶' : sk.tier === 'TRAP' ? '賽道陷阱' : sk.tier}</span>
+            <strong style="font-size:18px;">${esc(sk.name)}</strong>
+            <span class="badge badge-muted tabular">${sk.score.toFixed(1)} 分 · ${sk.sp} SP</span>
+          </div>
+          <div style="font-size:13px; color:var(--text-2); margin-top:6px;">${esc(sk.desc)}</div>
+          <div class="chip-wrap" style="margin-top:8px;">
+            ${sk.tags.map(t => `<span class="badge badge-cyan">${esc(t)}</span>`).join('')}
+          </div>
+        </div>
+        ${sk.isTrap ? '' : `<button id="detailPinBtn" type="button" class="btn btn-sm ${pinned ? 'btn-primary' : 'btn-secondary'}">${pinned ? '已釘選必拿' : '＋ 釘選必拿'}</button>`}
+      </div>
+
+      <div>
+        <div style="font-size:12.5px; font-weight:700; color:var(--text-2); margin-bottom:8px;">提示持有支援卡（${hintHolders.length} 張｜點卡看詳情或加入卡庫）</div>
+        <div class="holder-grid">
+          ${hintHolders.map(c => renderHolder(c, `靈感Lv+${c.stats.hintLv} · 率+${c.stats.hintRate}%`)).join('') || '<span class="text-muted">無 SSR/SR 提示卡</span>'}
+        </div>
+      </div>
+
+      ${evtHolders.length ? `
+        <div>
+          <div style="font-size:12.5px; font-weight:700; color:var(--amber); margin-bottom:8px;">事件取得支援卡（${evtHolders.length} 張）</div>
+          <div class="holder-grid">
+            ${evtHolders.map(x => renderHolder(x.card, `${x.raw}${x.isGold ? ' (金★)' : ''}`)).join('')}
+          </div>
+        </div>
+      ` : ''}
+    `;
+
+    const pinBtn = document.getElementById('detailPinBtn');
+    if (pinBtn) pinBtn.addEventListener('click', () => togglePinSkill(sk.name));
+    bindCardInspectClicks(detailEl);
   }
 
-  function renderCardsTab() {
+  function renderCardRankGrid() {
     const q = (document.getElementById('cardSearchInput').value || '').trim().toLowerCase();
     const rar = document.getElementById('cardRaritySelect').value;
     const typ = document.getElementById('cardTypeSelect').value;
@@ -1015,68 +1111,121 @@
       if (ownedOnly && !ownedCardIds.has(c.id)) return false;
       if (q && !`${c.name} ${c.title} ${c.hints.join(' ')} ${c.rawEvents.join(' ')}`.toLowerCase().includes(q)) return false;
       return true;
-    }).slice(0, 80);
+    }).slice(0, 60);
 
-    const wrap = document.getElementById('cardsTableContainer');
-    wrap.innerHTML = `
-      <table class="clean-table">
-        <thead>
-          <tr><th>#</th><th>支援卡</th><th>評分</th><th>命中率</th><th>靈感</th><th>核心有效技能</th><th>卡庫</th></tr>
-        </thead>
-        <tbody>
-          ${list.map((ce, i) => {
-            const c = ce.card;
-            const owned = ownedCardIds.has(c.id);
-            const skList = ce.goodHints.slice(0, 5).map(h => h.name).join('、');
-            return `
-              <tr>
-                <td class="tabular text-muted">${i + 1}</td>
-                <td>
-                  <div style="display:flex; align-items:center; gap:8px;">
-                    <span class="type-dot dot-${esc(c.type)}"></span>
-                    <div><strong>${esc(c.name)}</strong> <span class="text-muted" style="font-size:12px;">[${esc(c.title)}]</span></div>
-                  </div>
-                </td>
-                <td class="tabular"><strong class="text-emerald">${ce.totalScore}</strong></td>
-                <td class="tabular text-muted">${ce.hitCount}/${ce.poolSize}</td>
-                <td class="tabular text-muted" style="font-size:12px;">Lv+${c.stats.hintLv} / +${c.stats.hintRate}%</td>
-                <td style="font-size:12px; color:var(--text-secondary);">${esc(skList)}</td>
-                <td><button type="button" class="btn btn-xs ${owned ? 'btn-primary' : 'btn-ghost'} rank-own-btn" data-cid="${esc(c.id)}">${owned ? '已擁有' : '＋加入'}</button></td>
-              </tr>
-            `;
-          }).join('')}
-        </tbody>
-      </table>
+    const grid = document.getElementById('cardRankGrid');
+    grid.innerHTML = list.map((ce, i) => {
+      const c = ce.card;
+      const owned = ownedCardIds.has(c.id);
+      return `
+        <div class="holder-card ${owned ? 'owned' : ''}" data-inspect-id="${esc(c.id)}" style="padding:10px 12px;">
+          <span class="tabular text-muted" style="font-size:12px; font-weight:700; min-width:22px;">#${i + 1}</span>
+          <div class="thumb-sq ${owned ? 'owned-ring' : ''}">
+            <img referrerpolicy="no-referrer" loading="lazy" src="${cardThumbUrl(c.id)}" alt="${esc(c.name)}" />
+          </div>
+          <div style="min-width:0; flex:1;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+              <strong style="font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(c.name)}</strong>
+              <strong class="tabular text-emerald" style="font-size:13px;">${ce.totalScore}</strong>
+            </div>
+            <div style="font-size:11px; color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(c.title)}</div>
+            <div style="font-size:11px; color:var(--text-3); margin-top:2px;">命中 ${ce.hitCount}/${ce.poolSize} · Lv+${c.stats.hintLv} · ${esc(ce.goodHints.slice(0, 2).map(h => h.name).join('、'))}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    bindCardInspectClicks(grid);
+  }
+
+  // =========================================================================
+  // Card Detail Modal (Click ANY card anywhere!)
+  // =========================================================================
+  function openCardDetailModal(cardId) {
+    const ce = latestCalc.cardEvals.find(x => x.card.id === cardId);
+    if (!ce) return;
+    const c = ce.card;
+    const owned = ownedCardIds.has(c.id);
+    const typeIcon = TYPE_ICON_URL[c.type] || '';
+
+    document.getElementById('detailCardTitle').textContent = `${c.name} [${c.title}]`;
+    const body = document.getElementById('cardDetailBody');
+    body.innerHTML = `
+      <div class="card-detail-layout">
+        <div>
+          <div class="art-frame" style="border-radius:12px; border:1px solid var(--border-strong);">
+            <img class="art-img" referrerpolicy="no-referrer" src="${cardArtUrl(c.id)}" alt="${esc(c.fullName)}" onerror="this.onerror=null;this.src='${cardThumbUrl(c.id)}';" />
+            <div class="art-top-left"><span class="rarity-chip rarity-${esc(c.rarity)}">${esc(c.rarity)}</span></div>
+            ${typeIcon ? `<div class="art-type-icon"><img referrerpolicy="no-referrer" src="${typeIcon}" alt="${esc(c.type)}" /></div>` : ''}
+          </div>
+          <button id="detailToggleBoxBtn" type="button" class="btn ${owned ? 'btn-secondary' : 'btn-primary'}" style="width:100%; margin-top:10px;">
+            ${owned ? '✓ 已在我的卡庫（點擊移出）' : '＋ 加入我的卡庫'}
+          </button>
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <span class="badge badge-emerald tabular">本場公式評分 ${ce.totalScore}</span>
+            <span class="badge badge-muted tabular">提示命中 ${ce.hitCount}/${ce.poolSize} (${Math.round(ce.hitRatio * 100)}%)</span>
+            <span class="badge badge-muted tabular">靈感 Lv+${c.stats.hintLv} / 率+${c.stats.hintRate}%</span>
+            <span class="badge badge-muted tabular">賽+${c.stats.raceBonus}% / SP+${c.stats.skillPtBonus}</span>
+          </div>
+
+          <div>
+            <div style="font-size:12px; font-weight:700; color:var(--emerald); margin-bottom:6px;">本場有效提示技能（${ce.goodHints.length}）</div>
+            <div class="chip-wrap">
+              ${ce.goodHints.map(h => `<span class="cov-pill cov-hit">${esc(h.name)} (${h.score})</span>`).join('') || '<span class="text-muted">無</span>'}
+            </div>
+          </div>
+
+          ${ce.goodEvents.length ? `
+            <div>
+              <div style="font-size:12px; font-weight:700; color:var(--amber); margin-bottom:6px;">本場有效事件技能</div>
+              <div class="chip-wrap">
+                ${ce.goodEvents.map(e => `<span class="cov-pill cov-pin" style="cursor:default;">${esc(e.raw)} → ${esc(e.white)}${e.isGold ? ' ★金' : ''}</span>`).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${ce.badHints.length ? `
+            <div>
+              <div style="font-size:12px; font-weight:700; color:var(--text-3); margin-bottom:6px;">本場不適用／會稀釋提示池的技能（${ce.badHints.length}）</div>
+              <div class="chip-wrap">
+                ${ce.badHints.map(b => `<span class="badge badge-muted">${esc(b.name)}</span>`).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      </div>
     `;
 
-    wrap.querySelectorAll('.rank-own-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.cid;
-        if (ownedCardIds.has(id)) ownedCardIds.delete(id);
-        else ownedCardIds.add(id);
-        saveStoredBox();
-        recalculate();
-      });
+    document.getElementById('detailToggleBoxBtn').addEventListener('click', () => {
+      if (ownedCardIds.has(c.id)) ownedCardIds.delete(c.id);
+      else ownedCardIds.add(c.id);
+      saveStoredBox();
+      recalculate();
+      openCardDetailModal(c.id);
     });
+    openModal('cardDetailModal');
   }
 
-  // -------------------------------------------------------------------------
-  // Picker & CSV Modals
-  // -------------------------------------------------------------------------
-  function openPicker(idx) {
-    state.pickerSlotIdx = idx;
-    document.getElementById('pickerTitle').textContent = `更換卡槽 #${idx + 1}`;
+  // =========================================================================
+  // Visual Card Picker Modal (for Deck Doctor)
+  // =========================================================================
+  function openPicker(slotIdx) {
+    state.pickerSlotIdx = slotIdx;
+    document.getElementById('pickerTitle').textContent = `更換卡槽 #${slotIdx + 1}`;
     document.getElementById('pickerSearchInput').value = '';
-    document.getElementById('pickerModal').classList.add('open');
-    renderPickerList();
+    openModal('pickerModal');
+    renderPickerGrid();
     document.getElementById('pickerSearchInput').focus();
   }
-  function closePicker() { document.getElementById('pickerModal').classList.remove('open'); }
 
-  function renderPickerList() {
+  function renderPickerGrid() {
     const q = (document.getElementById('pickerSearchInput').value || '').trim().toLowerCase();
     const typ = document.getElementById('pickerTypeSelect').value;
     const ownOnly = document.getElementById('pickerOwnedOnly').checked;
+
     const list = latestCalc.cardEvals.filter(ce => {
       const c = ce.card;
       if (c.rarity === 'R') return false;
@@ -1084,41 +1233,49 @@
       if (ownOnly && !ownedCardIds.has(c.id)) return false;
       if (q && !`${c.name} ${c.title} ${c.hints.join(' ')} ${c.rawEvents.join(' ')}`.toLowerCase().includes(q)) return false;
       return true;
-    }).slice(0, 50);
+    }).slice(0, 60);
 
-    const wrap = document.getElementById('pickerList');
-    wrap.innerHTML = list.map(ce => {
+    const grid = document.getElementById('pickerGrid');
+    grid.innerHTML = list.map(ce => {
       const c = ce.card;
+      const owned = ownedCardIds.has(c.id);
       return `
-        <button type="button" class="picker-item" data-pick="${esc(c.id)}">
-          <div style="display:flex; align-items:center; gap:8px;">
-            <span class="type-dot dot-${esc(c.type)}"></span>
-            <div>
-              <strong>${esc(c.name)}</strong> <span class="text-muted">[${esc(c.title)}]</span>
-              <div style="font-size:11.5px; color:var(--text-muted);">${esc(ce.goodHints.slice(0, 4).map(h => h.name).join('、') || c.rawEvents.slice(0, 2).join('、'))}</div>
-            </div>
+        <button type="button" class="holder-card ${owned ? 'owned' : ''}" data-pick="${esc(c.id)}" style="text-align:left;">
+          <div class="thumb-sq ${owned ? 'owned-ring' : ''}" style="width:46px; height:46px;">
+            <img referrerpolicy="no-referrer" loading="lazy" src="${cardThumbUrl(c.id)}" alt="${esc(c.name)}" />
           </div>
-          <span class="tabular text-emerald" style="font-weight:700;">${ce.totalScore}分</span>
+          <div style="min-width:0; flex:1;">
+            <div style="font-weight:700; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(c.name)}</div>
+            <div style="font-size:11px; color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(c.title)}</div>
+            <div style="font-size:11px; color:var(--emerald); font-weight:700;" class="tabular">${ce.totalScore} 分</div>
+          </div>
         </button>
       `;
     }).join('');
-    wrap.querySelectorAll('.picker-item').forEach(b => {
-      b.addEventListener('click', () => {
-        if (state.pickerSlotIdx >= 0) { state.doctorSlotIds[state.pickerSlotIdx] = b.dataset.pick; closePicker(); recalculate(); }
+
+    grid.querySelectorAll('[data-pick]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (state.pickerSlotIdx >= 0) {
+          state.doctorSlotIds[state.pickerSlotIdx] = btn.dataset.pick;
+          closeModal('pickerModal');
+          recalculate();
+        }
       });
     });
   }
 
+  // =========================================================================
+  // CSV Modal & Streamer Summary Copy
+  // =========================================================================
   function initCsvModal() {
-    const modal = document.getElementById('csvModal');
     const statusEl = document.getElementById('csvUploadStatus');
     const applyBtn = document.getElementById('applyCsvBtn');
     const dlBtn = document.getElementById('downloadBundleBtn');
     const dz = document.getElementById('csvDropzone');
 
-    document.getElementById('openCsvModalBtn').addEventListener('click', () => modal.classList.add('open'));
-    document.getElementById('closeCsvModalBtn').addEventListener('click', () => modal.classList.remove('open'));
-    modal.addEventListener('click', (ev) => { if (ev.target === modal) modal.classList.remove('open'); });
+    document.getElementById('openCsvModalBtn').addEventListener('click', () => openModal('csvModal'));
+    document.getElementById('closeCsvModalBtn').addEventListener('click', () => closeModal('csvModal'));
+    document.getElementById('csvModal').addEventListener('click', (ev) => { if (ev.target.id === 'csvModal') closeModal('csvModal'); });
 
     const updateStatus = () => {
       const parts = [];
@@ -1168,9 +1325,9 @@
       db = E.buildDatabase(b);
       populateFriendDropdown();
       populateCharaDropdowns();
-      modal.classList.remove('open');
+      closeModal('csvModal');
       recalculate();
-      showToast(`已套用新版資料（${db.cards.length}張卡）`);
+      showToast(`已更新資料（${db.cards.length}張卡）`);
     });
 
     dlBtn.addEventListener('click', () => {
