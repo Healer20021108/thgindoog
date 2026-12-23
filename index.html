@@ -3,373 +3,257 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>UmaSpark 純公式種馬白因子＆配卡最佳化工具（0 AI Token）</title>
+  <title>UmaSpark 種馬白因子＆配卡計算機</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Header -->
-  <header class="app-header">
-    <div class="header-inner">
+  <!-- Clean Single-Row Top Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
       <div class="brand">
-        <div class="brand-icon" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
-          </svg>
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
         </div>
         <div>
-          <div class="brand-title">
-            UmaSpark 種馬白因子＆配卡計算機
-            <span class="pill-badge pill-emerald">純公式・0 AI Token</span>
-            <span id="dataMetaBadge" class="pill-badge pill-slate tabular">載入中...</span>
-          </div>
-          <div class="brand-sub">依 tw_skills / tw_support_cards 原始公式自動解析賽道條件、評分白因子、求解最佳種馬配卡</div>
+          <span class="brand-name">UmaSpark 種馬配卡</span>
+          <span id="dataMetaBadge" class="brand-meta tabular">純公式・0 Token</span>
         </div>
       </div>
 
-      <div class="header-actions">
-        <button id="headerBoxBtn" class="btn btn-secondary" type="button">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-          <span id="headerBoxText">我的卡庫（0張）</span>
+      <nav class="nav-tabs" role="tablist" aria-label="主要功能">
+        <button class="nav-tab active" data-tab="decks" role="tab" aria-selected="true" type="button">推薦配卡</button>
+        <button class="nav-tab" data-tab="box" role="tab" aria-selected="false" type="button">
+          我的卡庫 <span id="tabBoxCount" class="nav-count tabular">0</span>
         </button>
-        <button id="openCsvModalBtn" class="btn btn-ghost" type="button">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          匯入新版 CSV
-        </button>
-        <button id="copySummaryBtn" class="btn btn-primary" type="button">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          複製速覽給主播
-        </button>
+        <button class="nav-tab" data-tab="doctor" role="tab" aria-selected="false" type="button">配卡體檢</button>
+        <button class="nav-tab" data-tab="lookup" role="tab" aria-selected="false" type="button">技能與單卡榜</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="openCsvModalBtn" class="btn btn-ghost btn-sm" type="button">更新 CSV</button>
+        <button id="copySummaryBtn" class="btn btn-primary btn-sm" type="button">複製速覽</button>
       </div>
     </div>
   </header>
 
-  <div class="app-shell">
-    <!-- Left Control Sidebar -->
-    <aside class="sidebar" aria-label="賽道與種馬條件設定">
-      <!-- 1. Track Preset & Parameters -->
-      <section class="panel">
-        <div class="panel-header">
-          <div class="panel-title">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-            賽道與環境設定
-          </div>
-          <span id="courseDistTag" class="pill-badge pill-cyan tabular">中距離・主要</span>
-        </div>
-
-        <div class="field">
-          <label class="field-label" for="presetSelect">熱門 G1 賽道一鍵預設</label>
+  <main class="container">
+    <!-- Clean 1-Row Quick Control Strip + Collapsible Advanced Settings -->
+    <section class="control-bar" aria-label="快速賽道設定">
+      <div class="control-main-row">
+        <div class="ctrl-group grow">
+          <label class="ctrl-label" for="presetSelect">目標賽道</label>
           <select id="presetSelect" class="select"></select>
-          <div id="presetNote" class="preset-note"></div>
         </div>
 
-        <div class="grid-2 field">
-          <div>
-            <label class="field-label" for="trackSelect">賽場</label>
-            <select id="trackSelect" class="select"></select>
-          </div>
-          <div>
-            <label class="field-label" for="distanceInput">距離 (m)</label>
-            <input id="distanceInput" class="input tabular" type="number" min="1000" max="3600" step="100" value="2000" />
+        <div class="ctrl-group">
+          <span class="ctrl-label">跑法</span>
+          <div id="styleGroup" class="seg">
+            <button type="button" class="seg-btn" data-style="1">領頭</button>
+            <button type="button" class="seg-btn active-accent" data-style="2">前列</button>
+            <button type="button" class="seg-btn" data-style="3">居中</button>
+            <button type="button" class="seg-btn" data-style="4">後追</button>
           </div>
         </div>
 
-        <div class="grid-3 field">
-          <div>
-            <label class="field-label" for="groundSelect">場地</label>
-            <select id="groundSelect" class="select">
+        <div class="ctrl-group">
+          <span class="ctrl-label">支援卡來源</span>
+          <div id="sourceGroup" class="seg">
+            <button type="button" class="seg-btn active-accent" data-src="all">全卡池</button>
+            <button type="button" class="seg-btn" data-src="box" id="srcBoxBtn">我的卡庫 (0)</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-label">&nbsp;</span>
+          <button id="toggleAdvBtn" class="btn btn-secondary" type="button" aria-expanded="false">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            進階條件
+          </button>
+        </div>
+      </div>
+
+      <!-- Quiet 1-line summary of active advanced settings + pinned skills -->
+      <div class="control-summary-row">
+        <div id="activeSummaryLine" class="summary-tags"></div>
+        <div id="pinnedInlineWrap" class="chip-wrap hidden">
+          <span style="color:var(--amber); font-weight:600;">釘選必拿：</span>
+          <span id="pinnedChips" class="chip-wrap"></span>
+          <button id="clearPinsBtn" class="btn btn-xs btn-ghost" type="button">清除</button>
+        </div>
+      </div>
+
+      <!-- Hidden by default: Full Advanced Settings Drawer -->
+      <div id="advancedDrawer" class="advanced-drawer hidden">
+        <!-- Col 1: Custom Track & Geometry -->
+        <div class="adv-col">
+          <div class="adv-heading">自訂賽道與幾何（決定加速／接續）</div>
+          <div class="grid-2">
+            <select id="trackSelect" class="select" aria-label="賽場"></select>
+            <input id="distanceInput" class="input tabular" type="number" min="1000" max="3600" step="100" value="2000" aria-label="距離" />
+          </div>
+          <div class="grid-3">
+            <select id="groundSelect" class="select" aria-label="場地">
               <option value="1">草地</option>
               <option value="2">沙地</option>
             </select>
-          </div>
-          <div>
-            <label class="field-label" for="rotationSelect">方向</label>
-            <select id="rotationSelect" class="select">
+            <select id="rotationSelect" class="select" aria-label="方向">
               <option value="1">順時針</option>
               <option value="2">逆時針</option>
             </select>
-          </div>
-          <div>
-            <label class="field-label" for="seasonSelect">季節</label>
-            <select id="seasonSelect" class="select">
+            <select id="seasonSelect" class="select" aria-label="季節">
               <option value="1">春天</option>
               <option value="2">夏天</option>
               <option value="3">秋天</option>
               <option value="4">冬天</option>
             </select>
           </div>
-        </div>
-
-        <div class="grid-2 field">
-          <div>
-            <label class="field-label" for="weatherSelect">天氣</label>
-            <select id="weatherSelect" class="select">
+          <div class="grid-2">
+            <select id="weatherSelect" class="select" aria-label="天氣">
               <option value="1">晴天</option>
               <option value="2">陰天</option>
               <option value="3">雨天</option>
               <option value="4">雪天</option>
             </select>
-          </div>
-          <div>
-            <label class="field-label" for="condSelect">場地狀態</label>
-            <select id="condSelect" class="select">
+            <select id="condSelect" class="select" aria-label="場地狀態">
               <option value="1">良好</option>
               <option value="2">稍重</option>
               <option value="3">重</option>
               <option value="4">不良</option>
             </select>
           </div>
+          <div class="grid-2">
+            <select id="downhillSelect" class="select" aria-label="下坡位置">
+              <option value="cross_late">下坡：跨終盤起點</option>
+              <option value="late_early">下坡：終盤前段</option>
+              <option value="mid">下坡：純中盤</option>
+              <option value="none">下坡：無</option>
+            </select>
+            <select id="uphillSelect" class="select" aria-label="上坡位置">
+              <option value="cross_late">上坡：跨終盤起點</option>
+              <option value="late_early">上坡：終盤前段</option>
+              <option value="mid">上坡：純中盤</option>
+              <option value="late_end">上坡：終盤尾段</option>
+              <option value="none">上坡：無</option>
+            </select>
+          </div>
+          <div class="grid-2">
+            <select id="lateZoneSelect" class="select" aria-label="終盤起點區段">
+              <option value="corner3">終盤：第3彎道</option>
+              <option value="final_corner">終盤：最終彎道入口</option>
+              <option value="straight">終盤：直線起點</option>
+            </select>
+            <input id="lateDelayInput" class="input tabular" type="number" min="0" max="600" value="25" title="終盤起點距離最終彎道入口(m)" aria-label="離終彎距離" />
+          </div>
         </div>
 
-        <details style="margin-top:8px;">
-          <summary style="cursor:pointer; font-size:12px; color:#94a3b8; font-weight:600; user-select:none;">進階賽道幾何（決定加速＆接續權重）</summary>
-          <div style="margin-top:8px; display:flex; flex-direction:column; gap:8px;">
-            <div class="grid-2">
-              <div>
-                <label class="field-label" for="lateZoneSelect">終盤起點區段</label>
-                <select id="lateZoneSelect" class="select">
-                  <option value="corner3">第3彎道</option>
-                  <option value="final_corner">最終彎道入口</option>
-                  <option value="straight">直線起終盤</option>
-                </select>
-              </div>
-              <div>
-                <label class="field-label" for="lateDelayInput">離終彎距離 (m)</label>
-                <input id="lateDelayInput" class="input tabular" type="number" min="0" max="600" value="25" />
-              </div>
-            </div>
-            <div class="grid-2">
-              <div>
-                <label class="field-label" for="downhillSelect">下坡位置</label>
-                <select id="downhillSelect" class="select">
-                  <option value="cross_late">橫跨終盤起點</option>
-                  <option value="late_early">終盤前段</option>
-                  <option value="mid">純中盤</option>
-                  <option value="none">無下坡</option>
-                </select>
-              </div>
-              <div>
-                <label class="field-label" for="uphillSelect">上坡位置</label>
-                <select id="uphillSelect" class="select">
-                  <option value="cross_late">橫跨終盤起點</option>
-                  <option value="late_early">終盤前段</option>
-                  <option value="mid">純中盤</option>
-                  <option value="late_end">終盤尾段</option>
-                  <option value="none">無上坡</option>
-                </select>
-              </div>
+        <!-- Col 2: Ace, Friend Card & Exclude Conflict -->
+        <div class="adv-col">
+          <div class="adv-heading">本體、友人卡與種馬同名排除</div>
+          <select id="friendSelect" class="select" aria-label="固定劇本友人卡"></select>
+
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <span class="ctrl-label">耐力餘裕</span>
+            <div id="staminaGroup" class="seg" style="min-height:32px;">
+              <button type="button" class="seg-btn active" style="height:24px; padding:0 9px; font-size:11.5px;" data-stam="abundant">充裕(玉藻)</button>
+              <button type="button" class="seg-btn" style="height:24px; padding:0 9px; font-size:11.5px;" data-stam="normal">剛好</button>
+              <button type="button" class="seg-btn" style="height:24px; padding:0 9px; font-size:11.5px;" data-stam="tight">高耐需</button>
             </div>
           </div>
-        </details>
-      </section>
 
-      <!-- 2. Running Style & Ace Settings -->
-      <section class="panel">
-        <div class="panel-header">
-          <div class="panel-title">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-            跑法、本體與衝突排除
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
+              <span class="ctrl-label">正在培育的種馬（點選排除同名卡）</span>
+              <button id="clearExclBtn" class="btn btn-xs btn-ghost" type="button">清除</button>
+            </div>
+            <div id="quickCharaChips" class="chip-wrap" style="margin-bottom:6px;"></div>
+            <select id="extraExcludeSelect" class="select" style="width:100%; min-height:34px;"></select>
           </div>
         </div>
 
-        <div class="field">
-          <div class="field-label">目標跑法</div>
-          <div id="styleGroup" class="seg-group grid-4">
-            <button type="button" class="seg-btn" data-style="1">領頭</button>
-            <button type="button" class="seg-btn active" data-style="2">前列</button>
-            <button type="button" class="seg-btn" data-style="3">居中</button>
-            <button type="button" class="seg-btn" data-style="4">後追</button>
-          </div>
-        </div>
-
-        <div class="field">
-          <div class="field-label">本體耐力餘裕（影響回復技／扣體技）</div>
-          <div id="staminaGroup" class="seg-group grid-3">
-            <button type="button" class="seg-btn active" data-stam="abundant">充裕(如玉藻)</button>
-            <button type="button" class="seg-btn" data-stam="normal">剛好</button>
-            <button type="button" class="seg-btn" data-stam="tight">高耐需</button>
-          </div>
-        </div>
-
-        <div class="field">
-          <label class="field-label" for="friendSelect">固定綁定劇本友人／團隊卡</label>
-          <select id="friendSelect" class="select"></select>
-        </div>
-
-        <div class="field">
-          <div class="field-label">
-            <span>正在培育的種馬（自動排除同名支援卡）</span>
-            <button id="clearExclBtn" class="btn btn-xs btn-ghost" type="button">清除</button>
-          </div>
-          <div id="quickCharaChips" class="chip-wrap" style="margin-bottom:6px;"></div>
-          <select id="extraExcludeSelect" class="select">
-            <option value="">＋ 加入其他培育角色排除...</option>
-          </select>
-        </div>
-
-        <div class="field">
-          <div class="field-label">
-            <span>本體自帶技能（降權為省 SP）</span>
-            <select id="innatePresetSelect" class="select" style="width:auto; min-height:26px; padding:2px 8px; font-size:11.5px;"></select>
+        <!-- Col 3: Innate Skills & Optimizer Switches -->
+        <div class="adv-col">
+          <div class="adv-heading">本體自帶技能與運算選項</div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <span class="ctrl-label">自帶技降權（省 SP）</span>
+            <select id="innatePresetSelect" class="select" style="min-height:30px; font-size:12px;"></select>
           </div>
           <div id="innateChips" class="chip-wrap"></div>
-        </div>
-      </section>
 
-      <!-- 3. Box & Optimizer Switches -->
-      <section class="panel">
-        <div class="panel-header">
-          <div class="panel-title">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-            配卡最佳化條件
-          </div>
-        </div>
-
-        <div class="toggle-row">
-          <div class="toggle-info">
-            <span class="toggle-title">只使用我的支援卡庫（Box）</span>
-            <span id="sidebarBoxCount" class="toggle-desc">目前尚未勾選卡片（前往「我的支援卡庫」勾選）</span>
-          </div>
-          <label class="switch">
-            <input id="useBoxToggle" type="checkbox" />
-            <span class="switch-slider"></span>
-          </label>
-        </div>
-
-        <div class="toggle-row">
-          <div class="toggle-info">
-            <span class="toggle-title">允許 1 張好友租借格</span>
-            <span class="toggle-desc">Box 模式下自動借最強 1 張（若無綁定友人則優先借友人）</span>
-          </div>
-          <label class="switch">
-            <input id="allowBorrowToggle" type="checkbox" checked />
-            <span class="switch-slider"></span>
-          </label>
-        </div>
-
-        <div class="toggle-row">
-          <div class="toggle-info">
-            <span class="toggle-title">納入 SR 支援卡</span>
-            <span class="toggle-desc">例如 SR 力美妙姿勢 [GRMA拉麵] 雙速綠</span>
-          </div>
-          <label class="switch">
-            <input id="allowSrToggle" type="checkbox" checked />
-            <span class="switch-slider"></span>
-          </label>
-        </div>
-
-        <div id="pinnedSection" class="field hidden" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border-subtle);">
-          <div class="field-label">
-            <span>已釘選必拿技能（高權重鎖定）</span>
-            <button id="clearPinsBtn" class="btn btn-xs btn-ghost" type="button">全部取消</button>
-          </div>
-          <div id="pinnedChips" class="chip-wrap"></div>
-        </div>
-      </section>
-    </aside>
-
-    <!-- Right Main Workspace -->
-    <main class="main-area">
-      <!-- KPI Strip -->
-      <section class="kpi-strip" aria-label="本次運算概況">
-        <div class="kpi-card">
-          <div class="kpi-label">純公式計算耗時</div>
-          <div id="kpiSpeed" class="kpi-val text-emerald tabular">-- ms</div>
-          <div class="kpi-sub">本機瀏覽器直算・0 AI Token</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">適用有效白因子</div>
-          <div id="kpiSkills" class="kpi-val text-cyan tabular">--</div>
-          <div id="kpiTraps" class="kpi-sub">偵測賽道陷阱 -- 項</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">最佳配卡核心覆蓋</div>
-          <div id="kpiCoreHit" class="kpi-val text-amber tabular">-- / 16</div>
-          <div id="kpiDeckScore" class="kpi-sub">最高組合評分 --</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">我的支援卡庫（Box）</div>
-          <div id="kpiBoxState" class="kpi-val tabular">全卡池模式</div>
-          <div id="kpiBoxSub" class="kpi-sub">已勾選 0 張支援卡</div>
-        </div>
-      </section>
-
-      <!-- Navigation Tabs -->
-      <nav class="tabs-bar" role="tablist" aria-label="功能分頁">
-        <button class="tab-btn active" data-tab="decks" role="tab" aria-selected="true" type="button">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-          最佳種馬配卡
-        </button>
-        <button class="tab-btn" data-tab="box" role="tab" aria-selected="false" type="button">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-          我的支援卡庫
-          <span id="tabBoxCount" class="tab-count tabular">0</span>
-        </button>
-        <button class="tab-btn" data-tab="doctor" role="tab" aria-selected="false" type="button">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-          現有配卡體檢
-        </button>
-        <button class="tab-btn" data-tab="skills" role="tab" aria-selected="false" type="button">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-          白因子評分榜
-          <span id="tabSkillCount" class="tab-count tabular">0</span>
-        </button>
-        <button class="tab-btn" data-tab="cards" role="tab" aria-selected="false" type="button">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
-          單卡強度排行
-        </button>
-      </nav>
-
-      <!-- TAB 1: Best Decks & Complementary Lineage -->
-      <section id="tab-decks" class="tab-panel">
-        <div class="sub-toolbar" style="margin-bottom:12px;">
-          <div class="sub-seg">
-            <button id="modeSingleBtn" class="seg-btn active" style="padding:0 14px;" type="button">單套最佳配卡 (Top 5)</button>
-            <button id="modeDualBtn" class="seg-btn" style="padding:0 14px;" type="button">族譜左右互補模式 (A+B 雙套)</button>
-          </div>
-          <div id="deckModeHint" style="font-size:12px; color:var(--text-secondary);">點擊未涵蓋的紅色核心技能可直接「釘選必拿」立即重算</div>
-        </div>
-
-        <!-- Dual Lineage Selector (Visible in Dual Mode) -->
-        <div id="dualControls" class="panel hidden" style="margin-bottom:12px;">
-          <div class="grid-2" style="gap:14px;">
-            <div>
-              <label class="field-label" for="dualLeftSelect">左家系（父方）正在培育種馬（排除同名卡）</label>
-              <select id="dualLeftSelect" class="select"></select>
+          <div style="display:flex; flex-direction:column; gap:10px; margin-top:4px; padding-top:10px; border-top:1px solid var(--border-hairline);">
+            <div class="switch-row">
+              <span>卡庫模式允許 1 張好友租借格</span>
+              <label class="switch">
+                <input id="allowBorrowToggle" type="checkbox" checked />
+                <span class="switch-slider"></span>
+              </label>
             </div>
-            <div>
-              <label class="field-label" for="dualRightSelect">右家系（母方）正在培育種馬（排除同名卡）</label>
-              <select id="dualRightSelect" class="select"></select>
+            <div class="switch-row">
+              <span>納入 SR 支援卡（如美妙拉麵）</span>
+              <label class="switch">
+                <input id="allowSrToggle" type="checkbox" checked />
+                <span class="switch-slider"></span>
+              </label>
             </div>
           </div>
         </div>
+      </div>
+    </section>
 
-        <div id="decksContainer"></div>
-      </section>
+    <!-- TAB 1: Recommended Decks -->
+    <section id="tab-decks" class="tab-panel">
+      <div class="section-head">
+        <div class="seg">
+          <button id="modeSingleBtn" class="seg-btn active" type="button">單套最佳配卡</button>
+          <button id="modeDualBtn" class="seg-btn" type="button">族譜左右互補（雙套）</button>
+        </div>
+        <div id="calcSpeedHint" class="tabular" style="font-size:12px; color:var(--text-muted);">--</div>
+      </div>
 
-      <!-- TAB 2: My Support Card Box -->
-      <section id="tab-box" class="tab-panel hidden">
-        <div class="panel" style="margin-bottom:12px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
-          <div>
-            <div style="font-size:15px; font-weight:700;">選擇你擁有的支援卡（自動存檔至本機瀏覽器）</div>
-            <div id="boxSummaryLine" style="font-size:12px; color:var(--text-secondary); margin-top:2px;">點擊下方卡片即可勾選／取消；預設依「本場推薦分數」由高到低排列，30 秒就能把主力卡勾完。</div>
+      <!-- Dual Lineage Controls -->
+      <div id="dualControls" class="card-panel hidden" style="margin-bottom:16px; padding:14px 18px;">
+        <div class="grid-2" style="gap:16px;">
+          <div class="ctrl-group">
+            <label class="ctrl-label" for="dualLeftSelect">左家系（父方）培育種馬（排除同名卡）</label>
+            <select id="dualLeftSelect" class="select"></select>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button id="boxApplyAndGoBtn" class="btn btn-primary btn-sm" type="button">套用我的卡庫並算最佳配卡</button>
-            <button id="boxExportBtn" class="btn btn-secondary btn-sm" type="button">匯出備份</button>
-            <button id="boxImportBtn" class="btn btn-secondary btn-sm" type="button">匯入備份</button>
-            <input id="boxImportInput" type="file" accept=".json" class="hidden" />
+          <div class="ctrl-group">
+            <label class="ctrl-label" for="dualRightSelect">右家系（母方）培育種馬（排除同名卡）</label>
+            <select id="dualRightSelect" class="select"></select>
           </div>
         </div>
+      </div>
 
-        <div class="filter-bar" style="margin-bottom:12px;">
-          <input id="boxSearchInput" class="input" style="max-width:260px;" type="search" placeholder="搜尋卡名、稱號或技能（如：直線滑下）" />
-          <select id="boxRaritySelect" class="select" style="width:auto;">
+      <div id="decksContainer"></div>
+    </section>
+
+    <!-- TAB 2: My Support Card Box -->
+    <section id="tab-box" class="tab-panel hidden">
+      <div class="section-head">
+        <div>
+          <div class="section-title">
+            我的支援卡庫
+            <span id="boxSummaryBadge" class="badge-soft badge-emerald tabular">已選 0 張</span>
+          </div>
+          <div style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">點整張卡即可勾選，自動存於本機瀏覽器。預設已依本場強度由高到低排列。</div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="boxApplyAndGoBtn" class="btn btn-primary btn-sm" type="button">套用我的卡庫去算配卡</button>
+          <button id="boxExportBtn" class="btn btn-ghost btn-sm" type="button">匯出</button>
+          <button id="boxImportBtn" class="btn btn-ghost btn-sm" type="button">匯入</button>
+          <input id="boxImportInput" type="file" accept=".json" class="hidden" />
+        </div>
+      </div>
+
+      <div class="card-panel" style="padding:12px 16px; margin-bottom:14px;">
+        <div class="filter-strip">
+          <input id="boxSearchInput" class="input" style="flex:1; min-width:180px; max-width:280px;" type="search" placeholder="搜尋卡名、稱號或技能（如：直線滑下）" />
+          <select id="boxRaritySelect" class="select">
             <option value="ALL">全部稀有度</option>
             <option value="SSR" selected>SSR</option>
             <option value="SR">SR</option>
             <option value="R">R</option>
           </select>
-          <select id="boxTypeSelect" class="select" style="width:auto;">
+          <select id="boxTypeSelect" class="select">
             <option value="ALL">全部類型</option>
             <option value="速度">速度</option>
             <option value="持久力">持久力</option>
@@ -379,54 +263,62 @@
             <option value="友人">友人</option>
             <option value="團隊">團隊</option>
           </select>
-          <select id="boxSortSelect" class="select" style="width:auto;">
-            <option value="score">依本場推薦分排序</option>
-            <option value="date">依台服最新上線日</option>
+          <select id="boxSortSelect" class="select">
+            <option value="score">依本場強度</option>
+            <option value="date">依最新上線</option>
             <option value="owned">已擁有優先</option>
           </select>
-          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; cursor:pointer; padding:0 4px;">
+          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; color:var(--text-secondary); cursor:pointer;">
             <input id="boxOwnedOnlyCheck" type="checkbox" /> 只看已擁有
           </label>
           <div style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap;">
-            <button id="boxSelectVisibleBtn" class="btn btn-secondary btn-xs" type="button">全選目前篩選</button>
-            <button id="boxDeselectVisibleBtn" class="btn btn-ghost btn-xs" type="button">取消目前篩選</button>
-            <button id="boxSelectAllSrBtn" class="btn btn-secondary btn-xs" type="button">一鍵全選 SR</button>
-            <button id="boxClearAllBtn" class="btn btn-danger btn-xs" type="button">清空全部</button>
+            <button id="boxSelectVisibleBtn" class="btn btn-ghost btn-xs" type="button">全選本頁</button>
+            <button id="boxSelectAllSrBtn" class="btn btn-ghost btn-xs" type="button">全選 SR</button>
+            <button id="boxClearAllBtn" class="btn btn-danger-ghost btn-xs" type="button">清空</button>
           </div>
         </div>
+      </div>
 
-        <div id="boxGrid" class="box-grid"></div>
-      </section>
+      <div id="boxGrid" class="box-grid"></div>
+    </section>
 
-      <!-- TAB 3: Deck Doctor -->
-      <section id="tab-doctor" class="tab-panel hidden">
-        <div class="panel" style="margin-bottom:12px;">
-          <div class="panel-header">
-            <div class="panel-title">選擇你目前正在帶的 6 張種馬配卡（點擊任一格可更換）</div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button id="loadImg4Btn" class="btn btn-secondary btn-sm" type="button">載入圖 4 愛麗速子範例卡組</button>
-              <button id="loadBestToDoctorBtn" class="btn btn-ghost btn-sm" type="button">帶入目前第 1 推薦配卡</button>
-              <button id="clearDoctorBtn" class="btn btn-ghost btn-sm" type="button">清空</button>
-            </div>
-          </div>
-          <div id="doctorSlots" class="doctor-slots"></div>
+    <!-- TAB 3: Deck Doctor -->
+    <section id="tab-doctor" class="tab-panel hidden">
+      <div class="section-head">
+        <div class="section-title">現有配卡體檢（點擊任一格換卡）</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="loadImg4Btn" class="btn btn-secondary btn-sm" type="button">載入圖 4 愛麗速子範例</button>
+          <button id="loadBestToDoctorBtn" class="btn btn-ghost btn-sm" type="button">帶入第 1 推薦</button>
+          <button id="clearDoctorBtn" class="btn btn-ghost btn-sm" type="button">清空</button>
         </div>
-        <div id="doctorReport"></div>
-      </section>
+      </div>
 
-      <!-- TAB 4: White Skills Rating Table -->
-      <section id="tab-skills" class="tab-panel hidden">
-        <div class="filter-bar" style="margin-bottom:12px;">
-          <input id="skillSearchInput" class="input" style="max-width:260px;" type="search" placeholder="搜尋白技名稱、條件或標籤..." />
-          <select id="skillTierSelect" class="select" style="width:auto;">
-            <option value="ALL">全部有效技能</option>
-            <option value="T0">T0 必撈核心 (≥7.6)</option>
-            <option value="T1">T1 強力推薦 (5.8~7.5)</option>
-            <option value="T2">T2 實用補強 (4.0~5.7)</option>
+      <div id="doctorSlots" class="doctor-slots" style="margin-bottom:16px;"></div>
+      <div id="doctorReport"></div>
+    </section>
+
+    <!-- TAB 4: Lookup (Skills Rating & Single Cards merged cleanly) -->
+    <section id="tab-lookup" class="tab-panel hidden">
+      <div class="section-head">
+        <div class="seg">
+          <button id="lookupSkillsBtn" class="seg-btn active" type="button">白因子評分榜</button>
+          <button id="lookupCardsBtn" class="seg-btn" type="button">單卡強度排行</button>
+        </div>
+      </div>
+
+      <!-- Sub-panel A: White Skills -->
+      <div id="lookupSkillsPane">
+        <div class="filter-strip" style="margin-bottom:12px;">
+          <input id="skillSearchInput" class="input" style="flex:1; min-width:180px; max-width:260px;" type="search" placeholder="搜尋白技名稱或標籤..." />
+          <select id="skillTierSelect" class="select">
+            <option value="ALL">全部有效白技</option>
+            <option value="T0">T0 必撈核心</option>
+            <option value="T1">T1 強力推薦</option>
+            <option value="T2">T2 實用補強</option>
             <option value="INNATE">本體自帶減費</option>
-            <option value="TRAP">賽道陷阱／避坑清單</option>
+            <option value="TRAP">賽道陷阱避坑</option>
           </select>
-          <select id="skillCatSelect" class="select" style="width:auto;">
+          <select id="skillCatSelect" class="select">
             <option value="ALL">全部分類</option>
             <option value="加速">加速</option>
             <option value="接續">接續</option>
@@ -435,26 +327,23 @@
             <option value="序盤">序盤</option>
             <option value="通用">通用</option>
             <option value="末腳">末腳</option>
-            <option value="終盤">終盤</option>
-            <option value="後半">後半</option>
             <option value="回復">回復</option>
           </select>
-          <span style="font-size:12px; color:var(--text-muted); margin-left:auto;">點擊技能列可展開「哪些支援卡能拿到此白技」</span>
+          <span style="font-size:12px; color:var(--text-muted); margin-left:auto;">點擊任意技能列可查看持有支援卡</span>
         </div>
-        <div id="skillsTableContainer" class="data-table-wrap"></div>
-      </section>
+        <div id="skillsTableContainer" class="table-wrap"></div>
+      </div>
 
-      <!-- TAB 5: Single Card Ranking -->
-      <section id="tab-cards" class="tab-panel hidden">
-        <div class="filter-bar" style="margin-bottom:12px;">
-          <input id="cardSearchInput" class="input" style="max-width:260px;" type="search" placeholder="搜尋支援卡名、稱號或技能..." />
-          <select id="cardRaritySelect" class="select" style="width:auto;">
+      <!-- Sub-panel B: Single Card Ranking -->
+      <div id="lookupCardsPane" class="hidden">
+        <div class="filter-strip" style="margin-bottom:12px;">
+          <input id="cardSearchInput" class="input" style="flex:1; min-width:180px; max-width:260px;" type="search" placeholder="搜尋支援卡名、稱號或技能..." />
+          <select id="cardRaritySelect" class="select">
             <option value="ALL">SSR + SR</option>
             <option value="SSR">僅 SSR</option>
             <option value="SR">僅 SR</option>
-            <option value="R">僅 R</option>
           </select>
-          <select id="cardTypeSelect" class="select" style="width:auto;">
+          <select id="cardTypeSelect" class="select">
             <option value="ALL">全部類型</option>
             <option value="速度">速度</option>
             <option value="持久力">持久力</option>
@@ -462,26 +351,26 @@
             <option value="意志力">意志力</option>
             <option value="智力">智力</option>
           </select>
-          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; cursor:pointer;">
+          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; color:var(--text-secondary); cursor:pointer;">
             <input id="cardOwnedOnlyCheck" type="checkbox" /> 只看我的卡庫
           </label>
         </div>
-        <div id="cardsTableContainer" class="data-table-wrap"></div>
-      </section>
-    </main>
-  </div>
+        <div id="cardsTableContainer" class="table-wrap"></div>
+      </div>
+    </section>
+  </main>
 
-  <!-- Card Picker Modal (for Deck Doctor) -->
+  <!-- Card Picker Modal -->
   <div id="pickerModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pickerTitle">
     <div class="modal-box">
       <div class="modal-head">
-        <strong id="pickerTitle">選擇支援卡</strong>
+        <strong id="pickerTitle">更換支援卡</strong>
         <button id="closePickerBtn" class="btn btn-xs btn-ghost" type="button">關閉</button>
       </div>
       <div class="modal-body">
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <input id="pickerSearchInput" class="input" style="flex:1;" type="search" placeholder="搜尋卡片名稱、稱號或技能..." />
-          <select id="pickerTypeSelect" class="select" style="width:auto;">
+          <input id="pickerSearchInput" class="input" style="flex:1;" type="search" placeholder="搜尋卡名、稱號或技能..." />
+          <select id="pickerTypeSelect" class="select">
             <option value="ALL">全部類型</option>
             <option value="友人">友人</option>
             <option value="團隊">團隊</option>
@@ -491,8 +380,8 @@
             <option value="意志力">意志力</option>
             <option value="智力">智力</option>
           </select>
-          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; cursor:pointer;">
-            <input id="pickerOwnedOnly" type="checkbox" /> 僅顯示 Box
+          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--text-secondary); cursor:pointer;">
+            <input id="pickerOwnedOnly" type="checkbox" /> 僅顯示卡庫
           </label>
         </div>
         <div id="pickerList" class="picker-list"></div>
@@ -504,16 +393,15 @@
   <div id="csvModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="csvModalTitle">
     <div class="modal-box">
       <div class="modal-head">
-        <strong id="csvModalTitle">匯入新版 CSV 資料（即時免重啟更新）</strong>
+        <strong id="csvModalTitle">匯入新版 CSV 資料</strong>
         <button id="closeCsvModalBtn" class="btn btn-xs btn-ghost" type="button">關閉</button>
       </div>
       <div class="modal-body">
         <p style="margin:0; font-size:12.5px; color:var(--text-secondary);">
-          未來台服出新卡時，可將新版 <code>tw_skills.csv</code> 與 <code>tw_support_cards.csv</code> 直接拖拉進下方區域，免安裝 Python 也能立刻重算；也可匯出新的 <code>data_bundle.js</code> 覆蓋原檔永久更新。
+          將新版 <code>tw_skills.csv</code> 與 <code>tw_support_cards.csv</code> 拖進下方即可在瀏覽器即時重算，也可下載新的 <code>data_bundle.js</code>。
         </p>
         <div id="csvDropzone" class="dropzone">
-          <div style="font-weight:700; margin-bottom:6px;">拖拉 tw_skills.csv / tw_support_cards.csv 到此處</div>
-          <div style="font-size:12px; color:var(--text-muted); margin-bottom:10px;">或點擊下方按鈕分別選取檔案</div>
+          <div style="font-weight:600; margin-bottom:10px;">拖拉 CSV 檔案到此處，或點擊選取</div>
           <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap;">
             <label class="btn btn-secondary btn-sm">
               選取 tw_skills.csv
@@ -524,11 +412,11 @@
               <input id="cardsCsvFile" type="file" accept=".csv" class="hidden" />
             </label>
           </div>
-          <div id="csvUploadStatus" style="margin-top:10px; font-size:12px; color:var(--accent-cyan);"></div>
+          <div id="csvUploadStatus" style="margin-top:10px; font-size:12px; color:var(--text-secondary);"></div>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:8px;">
-          <button id="downloadBundleBtn" class="btn btn-secondary btn-sm hidden" type="button">下載新版 data_bundle.js</button>
-          <button id="applyCsvBtn" class="btn btn-primary btn-sm" type="button" disabled>套用並立即重算</button>
+          <button id="downloadBundleBtn" class="btn btn-ghost btn-sm hidden" type="button">下載新版 data_bundle.js</button>
+          <button id="applyCsvBtn" class="btn btn-primary btn-sm" type="button" disabled>套用並重算</button>
         </div>
       </div>
     </div>
