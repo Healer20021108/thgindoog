@@ -462,6 +462,82 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .art-sk-line.t0 { color: #a7f3d0; font-weight: 600; }
 .art-sk-line.evt { color: #fde68a; }
 
+.art-card-footer {
+  padding: 6px 8px 8px;
+  background: #101726;
+  border-top: 1px solid var(--border);
+}
+
+.missing-btn {
+  width: 100%;
+  min-height: 28px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: all var(--ease);
+}
+.missing-btn:hover {
+  background: var(--rose-soft);
+  border-color: rgba(244, 63, 94, 0.48);
+  color: #fda4af;
+}
+
+.missing-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: rgba(244, 63, 94, 0.07);
+  border: 1px solid rgba(244, 63, 94, 0.24);
+  border-radius: 12px;
+}
+
+.missing-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px 3px 4px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: rgba(17, 23, 38, 0.85);
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  color: #fecdd3;
+  cursor: pointer;
+  transition: all var(--ease);
+}
+.missing-chip:hover {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fff;
+}
+.missing-chip img {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+
+.ribbon-missing {
+  position: absolute;
+  bottom: 44px;
+  left: 7px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 800;
+  background: rgba(244, 63, 94, 0.9);
+  color: #fff;
+}
+
 /* Coverage Insight Grid (2 Clean Cards side-by-side) */
 .insight-grid {
   display: grid;

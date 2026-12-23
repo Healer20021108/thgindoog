@@ -78,6 +78,13 @@
       <button id="clearPinsBtn" class="btn btn-xs btn-ghost" type="button">全部清除</button>
     </div>
 
+    <!-- Recorded Missing Cards Strip (only visible when user clicked "我無此卡") -->
+    <div id="missingStrip" class="missing-strip hidden">
+      <span style="font-size:12px; font-weight:700; color:#fda4af; white-space:nowrap;">已記錄無此卡（點卡片復原）：</span>
+      <div id="missingChips" class="chip-wrap" style="flex:1;"></div>
+      <button id="clearMissingBtn" class="btn btn-xs btn-danger-ghost" type="button">全部復原</button>
+    </div>
+
     <!-- ===================================================================
          TAB 1: HERO 6-CARD DECK SHOWCASE
          =================================================================== -->

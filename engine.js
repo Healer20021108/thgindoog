@@ -1129,6 +1129,7 @@
    */
   function buildCandidatePool(cardEvals, options) {
     const excludeNames = new Set(options.excludeCharaNames || []);
+    const excludeCardIds = new Set(options.excludeCardIds || []);
     if (options.friendCardId) {
       const f = cardEvals.find(x => x.card.id === options.friendCardId);
       if (f) excludeNames.add(f.card.name);
@@ -1140,6 +1141,7 @@
     const eligible = cardEvals.filter(ce => {
       const c = ce.card;
       if (c.type === '友人' || c.type === '團隊') return false;
+      if (excludeCardIds.has(c.id)) return false;
       if (excludeNames.has(c.name)) return false;
       if (c.rarity === 'SR' && !allowSR) return false;
       if (c.rarity === 'R' && !allowR) return false;
@@ -1213,6 +1215,7 @@
     if (pinnedSkills.length) {
       const pinnedSet = new Set(pinnedSkills);
       const excludeNames = new Set(options.excludeCharaNames || []);
+      const excludeCardIds = new Set(options.excludeCardIds || []);
       if (friendCardEval) excludeNames.add(friendCardEval.card.name);
       const ownedSet = options.useBox ? new Set(options.ownedCardIds || []) : null;
       const poolIds = new Set(pool.map(x => x.card.id));
@@ -1221,6 +1224,7 @@
         let added = 0;
         for (const ce of cardEvals) {
           if (ce.card.type === '友人' || ce.card.type === '團隊') continue;
+          if (excludeCardIds.has(ce.card.id)) continue;
           if (excludeNames.has(ce.card.name)) continue;
           if (ce.card.rarity === 'SR' && options.allowSR === false) continue;
           if (ce.card.rarity === 'R' && !options.allowR) continue;
@@ -1473,12 +1477,14 @@
 
     // 針對每一個非友人格位，枚舉候選池找最佳 1-for-1 替換建議
     const excludeNames = new Set(options.excludeCharaNames || []);
+    const excludeCardIds = new Set(options.excludeCardIds || []);
     const ownedSet = options.useBox ? new Set(options.ownedCardIds || []) : null;
     const allowSR = options.allowSR !== false;
 
     const swapPool = cardEvals.filter(ce => {
       const c = ce.card;
       if (c.type === '友人' || c.type === '團隊') return false;
+      if (excludeCardIds.has(c.id)) return false;
       if (excludeNames.has(c.name)) return false;
       if (c.rarity === 'SR' && !allowSR) return false;
       if (c.rarity === 'R') return false;

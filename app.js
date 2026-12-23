@@ -8,6 +8,7 @@
 
   const E = window.UmaFormulaEngine;
   const STORAGE_BOX_KEY = 'umaspark_owned_cards_v1';
+  const STORAGE_MISSING_KEY = 'umaspark_missing_cards_v1';
   const STORAGE_SETTINGS_KEY = 'umaspark_settings_v1';
   const STORAGE_TOUR_KEY = 'umaspark_tour_done_v1';
   const QUICK_LINEAGE_CHARAS = ['愛麗速子', '成田路', '富士奇石', '小栗帽', '北部玄駒', '萊茵實力'];
@@ -57,6 +58,7 @@
   };
 
   let ownedCardIds = new Set(loadStoredBox());
+  let missingCardIds = new Set(loadStoredMissing());
   let latestCalc = null;
   let pendingSkillsCsv = null;
   let pendingCardsCsv = null;
@@ -71,6 +73,17 @@
   }
   function saveStoredBox() {
     try { localStorage.setItem(STORAGE_BOX_KEY, JSON.stringify(Array.from(ownedCardIds))); } catch {}
+  }
+  function loadStoredMissing() {
+    try {
+      const raw = localStorage.getItem(STORAGE_MISSING_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr.filter(id => typeof id === 'string') : [];
+    } catch { return []; }
+  }
+  function saveStoredMissing() {
+    try { localStorage.setItem(STORAGE_MISSING_KEY, JSON.stringify(Array.from(missingCardIds))); } catch {}
   }
   function loadStoredSettings() {
     try {
@@ -124,6 +137,7 @@
     const optOptions = {
       friendCardId: state.friendCardId || null,
       excludeCharaNames: state.excludeCharaNames,
+      excludeCardIds: Array.from(missingCardIds),
       useBox: state.useBox,
       ownedCardIds: Array.from(ownedCardIds),
       allowBorrow: state.allowBorrow,
@@ -308,6 +322,13 @@
     document.getElementById('clearPinsBtn').addEventListener('click', () => {
       state.pinnedSkills = []; recalculate();
     });
+    document.getElementById('clearMissingBtn').addEventListener('click', () => {
+      if (!missingCardIds.size) return;
+      missingCardIds.clear();
+      saveStoredMissing();
+      recalculate();
+      showToast('已復原所有標記「無此卡」的支援卡');
+    });
 
     // Box Tab Events
     document.querySelectorAll('#boxRaritySeg .seg-btn').forEach(btn => {
@@ -331,15 +352,17 @@
     });
     document.getElementById('boxSelectVisibleBtn').addEventListener('click', () => {
       const list = getFilteredBoxCards();
-      for (const ce of list) ownedCardIds.add(ce.card.id);
+      for (const ce of list) { ownedCardIds.add(ce.card.id); missingCardIds.delete(ce.card.id); }
       saveStoredBox();
+      saveStoredMissing();
       recalculate();
       showToast(`已全選本頁 ${list.length} 張卡`);
     });
     document.getElementById('boxSelectAllSrBtn').addEventListener('click', () => {
       let n = 0;
-      for (const c of db.cards) if (c.rarity === 'SR') { ownedCardIds.add(c.id); n++; }
+      for (const c of db.cards) if (c.rarity === 'SR') { ownedCardIds.add(c.id); missingCardIds.delete(c.id); n++; }
       saveStoredBox();
+      saveStoredMissing();
       recalculate();
       showToast(`已全選所有 SR（${n}張）`);
     });
@@ -354,13 +377,17 @@
       showToast('已清空卡庫');
     });
     document.getElementById('boxExportBtn').addEventListener('click', () => {
-      const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), ownedCardIds: Array.from(ownedCardIds) }, null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify({
+        exportedAt: new Date().toISOString(),
+        ownedCardIds: Array.from(ownedCardIds),
+        missingCardIds: Array.from(missingCardIds),
+      }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = `umaspark_box_${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(a.href);
-      showToast('已下載卡庫備份 JSON');
+      showToast('已下載卡庫與無此卡備份 JSON');
     });
     document.getElementById('boxImportBtn').addEventListener('click', () => document.getElementById('boxImportInput').click());
     document.getElementById('boxImportInput').addEventListener('change', (ev) => {
@@ -372,9 +399,13 @@
           const obj = JSON.parse(r.result);
           const ids = Array.isArray(obj) ? obj : (obj.ownedCardIds || []);
           ownedCardIds = new Set(ids.filter(id => db.cardById.has(id)));
+          if (!Array.isArray(obj) && Array.isArray(obj.missingCardIds)) {
+            missingCardIds = new Set(obj.missingCardIds.filter(id => db.cardById.has(id) && !ownedCardIds.has(id)));
+            saveStoredMissing();
+          }
           saveStoredBox();
           recalculate();
-          showToast(`成功匯入 ${ownedCardIds.size} 張支援卡`);
+          showToast(`成功匯入 ${ownedCardIds.size} 張支援卡${missingCardIds.size ? `（含 ${missingCardIds.size} 張無此卡記錄）` : ''}`);
         } catch { showToast('JSON 格式錯誤'); }
       };
       r.readAsText(f);
@@ -568,6 +599,59 @@
     recalculate();
   }
 
+  function markCardMissing(cardId) {
+    const card = db.cardById.get(cardId);
+    if (!card) return;
+
+    // 記錄換卡前目前顯示配卡的 IDs，方便告訴使用者換上了哪張卡
+    const prevIds = new Set();
+    if (latestCalc && state.activeDeckRank !== 'dual') {
+      const idx = Number(state.activeDeckRank) || 0;
+      const d = latestCalc.singleRes.decks[idx] || latestCalc.singleRes.decks[0];
+      if (d) d.cards.forEach(ce => prevIds.add(ce.card.id));
+    }
+
+    missingCardIds.add(cardId);
+    ownedCardIds.delete(cardId);
+    let unboundFriend = false;
+    if (state.friendCardId === cardId) {
+      state.friendCardId = '';
+      document.getElementById('friendSelect').value = '';
+      saveStoredSettings();
+      unboundFriend = true;
+    }
+    saveStoredMissing();
+    saveStoredBox();
+    recalculate();
+
+    // 找出新補進來的替代卡名
+    let replacedBy = null;
+    if (latestCalc && state.activeDeckRank !== 'dual') {
+      const idx = Number(state.activeDeckRank) || 0;
+      const d = latestCalc.singleRes.decks[idx] || latestCalc.singleRes.decks[0];
+      if (d) {
+        const added = d.cards.find(ce => !prevIds.has(ce.card.id));
+        if (added) replacedBy = added.card;
+      }
+    }
+
+    if (replacedBy) {
+      showToast(`已記錄無「${card.name}」，換成「${replacedBy.name} [${replacedBy.title}]」`);
+    } else if (unboundFriend) {
+      showToast(`已記錄無「${card.name}」並取消固定友人，已重新配卡`);
+    } else {
+      showToast(`已記錄無「${card.name} [${card.title}]」，已重新配卡`);
+    }
+  }
+
+  function restoreMissingCard(cardId) {
+    const card = db.cardById.get(cardId);
+    missingCardIds.delete(cardId);
+    saveStoredMissing();
+    recalculate();
+    if (card) showToast(`已復原「${card.name} [${card.title}]」回推薦池`);
+  }
+
   function switchTab(tabId) {
     state.activeTab = tabId;
     document.querySelectorAll('.nav-tab').forEach(b => {
@@ -625,6 +709,25 @@
       pinStrip.classList.add('hidden');
     }
 
+    // Missing Cards Strip (Recorded via "我無此卡")
+    const missStrip = document.getElementById('missingStrip');
+    if (missingCardIds.size > 0) {
+      missStrip.classList.remove('hidden');
+      const missCards = Array.from(missingCardIds).map(id => db.cardById.get(id)).filter(Boolean);
+      document.getElementById('missingChips').innerHTML = missCards.map(c =>
+        `<button type="button" class="missing-chip" data-restore-id="${esc(c.id)}" title="點擊復原「${esc(c.fullName)}」">
+          <img referrerpolicy="no-referrer" src="${cardThumbUrl(c.id)}" alt="${esc(c.name)}" />
+          <span>${esc(c.name)}[${esc(c.title.slice(0, 4))}]</span>
+          <span style="opacity:0.75;">✕</span>
+        </button>`
+      ).join('');
+      document.querySelectorAll('#missingChips [data-restore-id]').forEach(b => {
+        b.addEventListener('click', () => restoreMissingCard(b.dataset.restoreId));
+      });
+    } else {
+      missStrip.classList.add('hidden');
+    }
+
     document.getElementById('calcMetaText').textContent =
       `有效白技 ${latestCalc.skillEval.scoredList.length} 項 · 避坑 ${latestCalc.skillEval.trapList.length} 項 · ${latestCalc.elapsedMs} ms`;
 
@@ -673,11 +776,25 @@
           ${extraEvt ? `<div class="art-sk-line evt"><span>事：${esc(extraEvt.white)}${extraEvt.isGold ? ' ★' : ''}</span></div>` : ''}
           ${!topHints.length && !extraEvt ? `<div class="art-sk-line text-muted"><span>${isFriend ? '劇本強化／事件' : '點卡看詳情'}</span></div>` : ''}
         </div>
+        ${options && options.allowMarkMissing ? `
+          <div class="art-card-footer">
+            <button type="button" class="missing-btn" data-mark-missing="${esc(c.id)}" title="標記沒有這張卡並立即換一張適合的替代卡">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              我無此卡
+            </button>
+          </div>
+        ` : ''}
       </div>
     `;
   }
 
   function bindCardInspectClicks(rootEl) {
+    rootEl.querySelectorAll('[data-mark-missing]').forEach(btn => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        markCardMissing(btn.dataset.markMissing);
+      });
+    });
     rootEl.querySelectorAll('[data-inspect-id]').forEach(el => {
       el.addEventListener('click', () => openCardDetailModal(el.dataset.inspectId));
     });
@@ -700,7 +817,7 @@
         </div>
 
         <div class="deck-cards-row">
-          ${deck.cards.map(ce => renderArtCardHtml(ce, { borrowedIds: deck.borrowedIds })).join('')}
+          ${deck.cards.map(ce => renderArtCardHtml(ce, { borrowedIds: deck.borrowedIds, allowMarkMissing: true })).join('')}
         </div>
 
         <div class="insight-grid">
@@ -828,6 +945,7 @@
     wall.innerHTML = list.map(ce => {
       const c = ce.card;
       const owned = ownedCardIds.has(c.id);
+      const isMissing = missingCardIds.has(c.id);
       const typeIcon = TYPE_ICON_URL[c.type] || '';
       return `
         <div class="wall-card ${owned ? 'owned' : ''}" data-card-id="${esc(c.id)}" role="checkbox" aria-checked="${owned}" tabindex="0" title="${esc(c.fullName)}｜本場 ${ce.totalScore} 分">
@@ -836,6 +954,7 @@
             <div class="wall-check" aria-hidden="true">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
             </div>
+            ${isMissing && !owned ? `<span class="ribbon-missing">無此卡</span>` : ''}
             ${typeIcon ? `<div class="art-type-icon"><img referrerpolicy="no-referrer" src="${typeIcon}" alt="${esc(c.type)}" /></div>` : ''}
             <div class="wall-footer">
               <div class="wall-name">${esc(c.name)}</div>
@@ -853,7 +972,7 @@
       const toggle = () => {
         const id = el.dataset.cardId;
         if (ownedCardIds.has(id)) ownedCardIds.delete(id);
-        else ownedCardIds.add(id);
+        else { ownedCardIds.add(id); missingCardIds.delete(id); saveStoredMissing(); }
         saveStoredBox();
         recalculate();
       };
@@ -1149,6 +1268,7 @@
     if (!ce) return;
     const c = ce.card;
     const owned = ownedCardIds.has(c.id);
+    const isMissing = missingCardIds.has(c.id);
     const typeIcon = TYPE_ICON_URL[c.type] || '';
 
     document.getElementById('detailCardTitle').textContent = `${c.name} [${c.title}]`;
@@ -1163,6 +1283,9 @@
           </div>
           <button id="detailToggleBoxBtn" type="button" class="btn ${owned ? 'btn-secondary' : 'btn-primary'}" style="width:100%; margin-top:10px;">
             ${owned ? '✓ 已在我的卡庫（點擊移出）' : '＋ 加入我的卡庫'}
+          </button>
+          <button id="detailToggleMissingBtn" type="button" class="btn ${isMissing ? 'btn-secondary' : 'btn-danger-ghost'} btn-sm" style="width:100%; margin-top:6px;">
+            ${isMissing ? '復原此卡回推薦池' : '✕ 我無此卡（換一張並記錄）'}
           </button>
         </div>
 
@@ -1204,10 +1327,19 @@
 
     document.getElementById('detailToggleBoxBtn').addEventListener('click', () => {
       if (ownedCardIds.has(c.id)) ownedCardIds.delete(c.id);
-      else ownedCardIds.add(c.id);
+      else { ownedCardIds.add(c.id); missingCardIds.delete(c.id); saveStoredMissing(); }
       saveStoredBox();
       recalculate();
       openCardDetailModal(c.id);
+    });
+    document.getElementById('detailToggleMissingBtn').addEventListener('click', () => {
+      if (missingCardIds.has(c.id)) {
+        restoreMissingCard(c.id);
+        openCardDetailModal(c.id);
+      } else {
+        closeModal('cardDetailModal');
+        markCardMissing(c.id);
+      }
     });
     openModal('cardDetailModal');
   }
@@ -1398,8 +1530,8 @@
     {
       tab: 'decks',
       selector: '.deck-cards-row',
-      title: '3. 一眼看懂最佳 6 張種馬配卡',
-      body: '上方可切換「最佳 #1～#4」或「族譜左右互補 A+B（自動避開左右種馬同名衝突）」。點擊任意一張卡面都能檢視完整靈感參數與本場有效／廢技，並直接加入卡庫。',
+      title: '3. 一眼看懂最佳 6 張種馬配卡（沒卡可一鍵換）',
+      body: '上方可切換「最佳 #1～#4」或「族譜左右互補 A+B」。如果看到哪張卡你沒有，直接點卡片底部的「我無此卡」就會立刻換一張適合的替代卡並幫你記住；點卡面則可看完整有效／廢技。',
     },
     {
       tab: 'decks',
