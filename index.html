@@ -2,7 +2,8 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#090d16" />
   <title>UmaSpark 種馬白因子＆配卡計算機</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -23,19 +24,26 @@
       <nav class="nav-tabs" role="tablist" aria-label="主導覽">
         <button class="nav-tab active" data-tab="decks" role="tab" aria-selected="true" type="button">推薦配卡</button>
         <button class="nav-tab" data-tab="box" role="tab" aria-selected="false" type="button">
-          我的卡庫 <span id="tabBoxCount" class="nav-pill-count tabular">0</span>
+          我的卡庫 <span id="tabBoxCount" class="nav-pill-count tab-box-count tabular">0</span>
         </button>
         <button class="nav-tab" data-tab="doctor" role="tab" aria-selected="false" type="button">配卡體檢</button>
         <button class="nav-tab" data-tab="explorer" role="tab" aria-selected="false" type="button">白因子圖鑑</button>
       </nav>
 
       <div class="topbar-right">
-        <button id="startTourBtn" class="btn btn-ghost btn-sm" type="button" title="重新播放初次使用導覽">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          使用導覽
+        <button id="startTourBtn" class="btn btn-ghost btn-sm topbar-icon-btn" type="button" title="重新播放初次使用導覽" aria-label="使用導覽">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span class="btn-label-desktop">使用導覽</span>
         </button>
-        <button id="openCsvModalBtn" class="btn btn-ghost btn-sm" type="button">更新 CSV</button>
-        <button id="copySummaryBtn" class="btn btn-primary btn-sm" type="button">複製給主播</button>
+        <button id="openCsvModalBtn" class="btn btn-ghost btn-sm topbar-icon-btn" type="button" title="更新 CSV 資料" aria-label="更新 CSV">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span class="btn-label-desktop">更新 CSV</span>
+        </button>
+        <button id="copySummaryBtn" class="btn btn-primary btn-sm" type="button" title="一鍵複製濃縮配卡總結給主播">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          <span class="btn-label-desktop">複製給主播</span>
+          <span class="btn-label-mobile">複製</span>
+        </button>
       </div>
     </div>
   </header>
@@ -90,20 +98,20 @@
          =================================================================== -->
     <section id="tab-decks" class="tab-panel">
       <div class="deck-toolbar" style="margin-bottom:14px;">
-        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-          <div id="deckRankSwitcher" class="seg">
+        <div class="deck-toolbar-controls">
+          <div id="deckRankSwitcher" class="seg seg-scroll">
             <button type="button" class="seg-btn active" data-rank="0">最佳 #1</button>
             <button type="button" class="seg-btn" data-rank="1">備選 #2</button>
             <button type="button" class="seg-btn" data-rank="2">備選 #3</button>
             <button type="button" class="seg-btn" data-rank="3">備選 #4</button>
             <button type="button" class="seg-btn" data-rank="dual">三代族譜規劃</button>
           </div>
-          <div id="algoModeSwitcher" class="seg" title="切換 0-Token 最佳化演算法目標">
+          <div id="algoModeSwitcher" class="seg seg-equal-mobile" title="切換 0-Token 最佳化演算法目標">
             <button type="button" class="seg-btn active-emerald" data-algo="expected" title="v3 全卡池認證 Exact Dual B&amp;B＋多金技自選分支＋SP預算期望值">白因子期望 (v3)</button>
             <button type="button" class="seg-btn" data-algo="coverage" title="全卡池 Exact Branch-and-Bound 全域最優覆蓋求解（保證無剪枝損失）">精確廣度 (B&amp;B)</button>
           </div>
         </div>
-        <div id="calcMetaText" class="tabular" style="font-size:12px; color:var(--text-3);">--</div>
+        <div id="calcMetaText" class="tabular calc-meta-text">--</div>
       </div>
 
       <!-- 3-Generation Lineage Controls (only shown when rank='dual') -->
@@ -122,7 +130,7 @@
           <span id="boxSummaryBadge" class="badge badge-emerald tabular" style="margin-left:8px;">已擁有 0 張</span>
           <div style="font-size:12px; color:var(--text-2); margin-top:2px;">點選卡面即可亮起加入卡庫（自動存於本機瀏覽器），預設依本場推薦度排列。</div>
         </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <div class="box-header-actions">
           <button id="boxApplyAndGoBtn" class="btn btn-primary btn-sm" type="button">用我的卡庫算最佳配卡</button>
           <button id="boxExportBtn" class="btn btn-ghost btn-sm" type="button">匯出</button>
           <button id="boxImportBtn" class="btn btn-ghost btn-sm" type="button">匯入</button>
@@ -140,7 +148,7 @@
           <button type="button" class="seg-btn" data-rar="ALL">全部</button>
         </div>
 
-        <input id="boxSearchInput" class="input" style="flex:1; min-width:160px; max-width:240px;" type="search" placeholder="搜尋卡名或技能..." />
+        <input id="boxSearchInput" class="input filter-search-input" type="search" placeholder="搜尋卡名或技能..." />
 
         <select id="boxSortSelect" class="select">
           <option value="score">依本場強度</option>
@@ -148,11 +156,11 @@
           <option value="owned">已擁有優先</option>
         </select>
 
-        <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; color:var(--text-2); cursor:pointer;">
+        <label class="inline-check-label">
           <input id="boxOwnedOnlyCheck" type="checkbox" /> 僅已擁有
         </label>
 
-        <div style="margin-left:auto; display:flex; gap:6px;">
+        <div class="box-bulk-actions">
           <button id="boxSelectVisibleBtn" class="btn btn-ghost btn-xs" type="button">全選本頁</button>
           <button id="boxSelectAllSrBtn" class="btn btn-ghost btn-xs" type="button">全選 SR</button>
           <button id="boxClearAllBtn" class="btn btn-danger-ghost btn-xs" type="button">清空</button>
@@ -184,7 +192,7 @@
          =================================================================== -->
     <section id="tab-explorer" class="tab-panel hidden">
       <div class="deck-toolbar" style="margin-bottom:14px;">
-        <div class="seg">
+        <div class="seg seg-equal-mobile">
           <button id="expSkillsBtn" class="seg-btn active" type="button">白因子圖鑑（查持有卡面）</button>
           <button id="expCardsBtn" class="seg-btn" type="button">單卡強度排行</button>
         </div>
@@ -224,7 +232,7 @@
       <!-- Mode B: Visual Card Ranking -->
       <div id="expCardsPane" class="hidden">
         <div class="box-filter-bar" style="margin-bottom:14px;">
-          <input id="cardSearchInput" class="input" style="flex:1; max-width:260px;" type="search" placeholder="搜尋支援卡名、稱號或技能..." />
+          <input id="cardSearchInput" class="input filter-search-input" type="search" placeholder="搜尋支援卡名、稱號或技能..." />
           <select id="cardRaritySelect" class="select">
             <option value="ALL">SSR + SR</option>
             <option value="SSR">僅 SSR</option>
@@ -238,14 +246,37 @@
             <option value="意志力">意志力</option>
             <option value="智力">智力</option>
           </select>
-          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; color:var(--text-2); cursor:pointer;">
+          <label class="inline-check-label">
             <input id="cardOwnedOnlyCheck" type="checkbox" /> 僅我的卡庫
           </label>
         </div>
-        <div id="cardRankGrid" class="holder-grid" style="grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));"></div>
+        <div id="cardRankGrid" class="holder-grid card-rank-grid"></div>
       </div>
     </section>
   </main>
+
+  <!-- Mobile Bottom Navigation Bar (visible <= 768px) -->
+  <nav class="mobile-bottom-nav" role="tablist" aria-label="行動端主導覽">
+    <button class="nav-tab active" data-tab="decks" role="tab" aria-selected="true" type="button">
+      <svg class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+      <span>推薦配卡</span>
+    </button>
+    <button class="nav-tab" data-tab="box" role="tab" aria-selected="false" type="button">
+      <span class="mobile-nav-icon-wrap">
+        <svg class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span class="mobile-nav-badge tab-box-count tabular">0</span>
+      </span>
+      <span>我的卡庫</span>
+    </button>
+    <button class="nav-tab" data-tab="doctor" role="tab" aria-selected="false" type="button">
+      <svg class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+      <span>配卡體檢</span>
+    </button>
+    <button class="nav-tab" data-tab="explorer" role="tab" aria-selected="false" type="button">
+      <svg class="mobile-nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      <span>白因子圖鑑</span>
+    </button>
+  </nav>
 
   <!-- MODAL 1: Track Selector (Presets + Custom Geometry) -->
   <div id="trackModal" class="modal-backdrop" role="dialog" aria-modal="true">
@@ -351,8 +382,8 @@
           </div>
         </div>
 
-        <div class="grid-3">
-          <div>
+        <div class="grid-3 grid-3-aff">
+          <div class="mobile-span-2">
             <div style="font-size:11.5px; color:var(--text-2); margin-bottom:4px; font-weight:600;">自訂可用 SP（選填）</div>
             <input id="customSpInput" class="input tabular" style="width:100%;" type="number" min="400" max="5000" step="100" placeholder="依劇本預設" />
           </div>

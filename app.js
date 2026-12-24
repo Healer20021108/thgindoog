@@ -696,8 +696,16 @@
     initTour();
   }
 
-  function openModal(id) { document.getElementById(id).classList.add('open'); }
-  function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+  function openModal(id) {
+    document.getElementById(id).classList.add('open');
+    document.body.classList.add('modal-open');
+  }
+  function closeModal(id) {
+    document.getElementById(id).classList.remove('open');
+    if (!document.querySelector('.modal-backdrop.open')) {
+      document.body.classList.remove('modal-open');
+    }
+  }
 
   function renderPresetGrid() {
     const grid = document.getElementById('presetGrid');
@@ -905,6 +913,10 @@
     });
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('hidden', p.id !== `tab-${tabId}`));
     if (tabId === 'doctor') ensureDoctorCalc();
+    // Scroll into view cleanly when switching tabs on mobile
+    if (window.innerWidth <= 768) {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
     renderActiveTab();
   }
 
@@ -914,7 +926,10 @@
   function renderAll() {
     if (!latestCalc) return;
     document.getElementById('dataMetaBadge').textContent = `0 Token · 台服 ${db.latestTwDate}`;
-    document.getElementById('tabBoxCount').textContent = String(ownedCardIds.size);
+    document.querySelectorAll('.tab-box-count').forEach(el => {
+      el.textContent = String(ownedCardIds.size);
+      el.classList.toggle('has-count', ownedCardIds.size > 0);
+    });
     document.getElementById('srcBoxBtn').textContent = `我的卡庫 (${ownedCardIds.size})`;
     syncQuickControls();
 
@@ -1602,6 +1617,10 @@
       btn.addEventListener('click', () => {
         state.selectedSkillName = btn.dataset.sk;
         renderSkillExplorer();
+        if (window.innerWidth <= 960) {
+          const detail = document.getElementById('skillDetailPane');
+          if (detail) detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
       });
     });
 
@@ -1629,6 +1648,9 @@
 
     const detailEl = document.getElementById('skillDetailPane');
     detailEl.innerHTML = `
+      <div class="mobile-back-list-bar">
+        <button id="scrollBackSkillListBtn" type="button" class="btn btn-xs btn-ghost">↑ 回到白因子清單</button>
+      </div>
       <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap;">
         <div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -1663,6 +1685,13 @@
 
     const pinBtn = document.getElementById('detailPinBtn');
     if (pinBtn) pinBtn.addEventListener('click', () => togglePinSkill(sk.name));
+    const backListBtn = document.getElementById('scrollBackSkillListBtn');
+    if (backListBtn) {
+      backListBtn.addEventListener('click', () => {
+        const listPane = document.querySelector('.skill-list-pane');
+        if (listPane) listPane.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
     bindCardInspectClicks(detailEl);
   }
 
@@ -1726,26 +1755,28 @@
     const body = document.getElementById('cardDetailBody');
     body.innerHTML = `
       <div class="card-detail-layout">
-        <div>
-          <div class="art-frame" style="border-radius:12px; border:1px solid var(--border-strong);">
+        <div class="card-detail-hero">
+          <div class="art-frame card-detail-art" style="border-radius:12px; border:1px solid var(--border-strong);">
             <img class="art-img" referrerpolicy="no-referrer" src="${cardArtUrl(c.id)}" alt="${esc(c.fullName)}" onerror="this.onerror=null;this.src='${cardThumbUrl(c.id)}';" />
             <div class="art-top-left"><span class="rarity-chip rarity-${esc(c.rarity)}">${esc(c.rarity)}</span></div>
             ${typeIcon ? `<div class="art-type-icon"><img referrerpolicy="no-referrer" src="${typeIcon}" alt="${esc(c.type)}" /></div>` : ''}
           </div>
-          <button id="detailToggleBoxBtn" type="button" class="btn ${owned ? 'btn-secondary' : 'btn-primary'}" style="width:100%; margin-top:10px;">
-            ${owned ? '✓ 已在我的卡庫（點擊移出）' : '＋ 加入我的卡庫'}
-          </button>
-          ${owned ? `
-            <div style="margin-top:8px;">
-              <div style="font-size:11px; color:var(--text-3); margin-bottom:4px;">我的突破等級（目前 Lv${baseLv}）</div>
-              <div id="detailLbSeg" class="seg" style="width:100%; justify-content:space-between;">
-                ${[0, 1, 2, 3, 4].map(n => `<button type="button" class="seg-btn ${n === lb ? 'active-emerald' : ''}" style="flex:1; padding:0 4px; font-size:11px;" data-set-lb="${n}">${LB_LABELS[n]}</button>`).join('')}
+          <div class="card-detail-actions">
+            <button id="detailToggleBoxBtn" type="button" class="btn ${owned ? 'btn-secondary' : 'btn-primary'}" style="width:100%;">
+              ${owned ? '✓ 已在我的卡庫（點擊移出）' : '＋ 加入我的卡庫'}
+            </button>
+            ${owned ? `
+              <div style="margin-top:8px;">
+                <div style="font-size:11px; color:var(--text-3); margin-bottom:4px;">我的突破等級（目前 Lv${baseLv}）</div>
+                <div id="detailLbSeg" class="seg" style="width:100%; justify-content:space-between;">
+                  ${[0, 1, 2, 3, 4].map(n => `<button type="button" class="seg-btn ${n === lb ? 'active-emerald' : ''}" style="flex:1; padding:0 4px; font-size:11px;" data-set-lb="${n}">${LB_LABELS[n]}</button>`).join('')}
+                </div>
               </div>
-            </div>
-          ` : ''}
-          <button id="detailToggleMissingBtn" type="button" class="btn ${isMissing ? 'btn-secondary' : 'btn-danger-ghost'} btn-sm" style="width:100%; margin-top:6px;">
-            ${isMissing ? '復原此卡回推薦池' : '✕ 我無此卡（換一張並記錄）'}
-          </button>
+            ` : ''}
+            <button id="detailToggleMissingBtn" type="button" class="btn ${isMissing ? 'btn-secondary' : 'btn-danger-ghost'} btn-sm" style="width:100%; margin-top:6px;">
+              ${isMissing ? '復原此卡回推薦池' : '✕ 我無此卡（換一張並記錄）'}
+            </button>
+          </div>
         </div>
 
         <div style="display:flex; flex-direction:column; gap:12px;">
@@ -2144,15 +2175,16 @@
     spot.style.width = `${sWidth}px`;
     spot.style.height = `${sHeight}px`;
 
-    // Position popover cleanly below target if space allows, else above, clamped to viewport
+    // Position popover cleanly below target if space allows, else above, clamped to viewport & mobile bottom nav
     const popW = pop.offsetWidth || 380;
     const popH = pop.offsetHeight || 190;
     const gap = 14;
+    const bottomSafe = vw <= 768 ? 82 : 12;
 
     let top = sTop + sHeight + gap;
-    if (top + popH > vh - 12) {
+    if (top + popH > vh - bottomSafe) {
       const aboveTop = sTop - popH - gap;
-      top = aboveTop >= 12 ? aboveTop : Math.max(12, vh - popH - 12);
+      top = aboveTop >= 12 ? aboveTop : Math.max(12, vh - popH - bottomSafe);
     }
 
     let left = sLeft + (sWidth - popW) / 2;

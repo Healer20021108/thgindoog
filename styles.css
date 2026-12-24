@@ -34,6 +34,7 @@
 html, body {
   margin: 0;
   padding: 0;
+  overflow-x: clip;
   background: radial-gradient(circle at 50% -10%, #142038 0%, var(--bg-base) 52%);
   background-attachment: fixed;
   color: var(--text-1);
@@ -42,6 +43,7 @@ html, body {
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
+body.modal-open { overflow: hidden; }
 
 .tabular { font-variant-numeric: tabular-nums; }
 button, input, select { font-family: inherit; font-size: inherit; color: inherit; }
@@ -1225,4 +1227,624 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   background: rgba(16, 185, 129, 0.16);
   border-color: rgba(16, 185, 129, 0.55);
   color: #a7f3d0;
+}
+
+/* =========================================================================
+   MOBILE-FIRST RESPONSIVE OPTIMIZATION (<= 768px / <= 540px / Touch UX)
+   ========================================================================= */
+.btn-label-mobile { display: none; }
+.mobile-bottom-nav { display: none; }
+.mobile-back-list-bar { display: none; }
+
+.deck-toolbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.calc-meta-text {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.box-header-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.filter-search-input {
+  flex: 1;
+  min-width: 160px;
+  max-width: 260px;
+}
+.inline-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.box-bulk-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+.card-rank-grid {
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+}
+.card-detail-actions {
+  margin-top: 10px;
+}
+
+/* Ensure grid children never cause horizontal overflow */
+.grid-2 > *, .grid-3 > *, .lineage-node, .insight-box { min-width: 0; }
+.grid-3-aff { align-items: end; }
+
+@keyframes sheetSlideUp {
+  from { transform: translateY(28px); opacity: 0.7; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+/* Touch tactile press states (disable sticky hover on touch devices) */
+@media (hover: none) {
+  .art-card:hover, .wall-card:hover, .doctor-card:hover, .cov-miss:hover {
+    transform: none;
+    box-shadow: none;
+  }
+  .art-card:hover .art-img { transform: none; }
+  .art-card:active, .wall-card:active, .doctor-card:active,
+  .lineage-node:active, .holder-card:active, .btn:active, .seg-btn:active,
+  .cov-pill:active, .missing-btn:active, .gp-skill-toggle:active {
+    transform: scale(0.975);
+  }
+}
+
+@media (max-width: 960px) {
+  .skill-list-pane { max-height: 44dvh; }
+  .mobile-back-list-bar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: -4px;
+  }
+}
+
+@media (max-width: 768px) {
+  html, body {
+    background-attachment: scroll;
+  }
+
+  button, a, .art-card, .wall-card, .doctor-card, .lineage-node,
+  .holder-card, .skill-item, .missing-chip, .cov-pill, .gp-skill-toggle {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Prevent iOS Safari auto-zoom on form inputs */
+  .input, .select {
+    font-size: 16px;
+    min-height: 42px;
+  }
+
+  /* Compact Single-Row Topbar (~52px instead of ~165px!) */
+  .topbar-inner {
+    padding: 8px 12px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+  .topbar .nav-tabs { display: none; }
+  .brand { gap: 8px; min-width: 0; }
+  .brand-mark { width: 30px; height: 30px; border-radius: 8px; }
+  .brand-title { font-size: 14px; white-space: nowrap; }
+  .brand-ver { font-size: 10.5px; white-space: nowrap; }
+
+  .topbar-right { gap: 6px; flex-shrink: 0; }
+  .btn-label-desktop { display: none; }
+  .btn-label-mobile { display: inline; }
+  .topbar-icon-btn {
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0;
+    border-radius: 9px;
+  }
+  #copySummaryBtn {
+    min-height: 38px;
+    padding: 0 11px;
+    font-size: 12.5px;
+    border-radius: 9px;
+  }
+
+  /* Native App-Style Fixed Bottom Tab Bar with Safe-Area Support */
+  .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    background: rgba(9, 13, 22, 0.95);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-top: 1px solid var(--border-strong);
+    padding: 6px 6px max(8px, env(safe-area-inset-bottom));
+    gap: 2px;
+  }
+  .mobile-bottom-nav .nav-tab {
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 3px;
+    padding: 6px 4px;
+    min-height: 50px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-3);
+    background: transparent;
+    box-shadow: none;
+    position: relative;
+  }
+  .mobile-bottom-nav .nav-tab.active {
+    color: #34d399;
+    background: rgba(16, 185, 129, 0.11);
+    box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.25);
+  }
+  .mobile-nav-icon-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .mobile-nav-badge {
+    position: absolute;
+    top: -6px;
+    right: -13px;
+    min-width: 17px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(148, 163, 184, 0.22);
+    color: var(--text-2);
+    line-height: 1;
+  }
+  .mobile-nav-badge.has-count {
+    background: var(--emerald);
+    color: #041c13;
+  }
+
+  /* Page Padding Reserves Room for Fixed Bottom Bar */
+  .page {
+    padding: 10px 12px calc(86px + env(safe-area-inset-bottom));
+    gap: 12px;
+  }
+
+  /* Compact Context Ribbon */
+  .context-ribbon {
+    padding: 9px;
+    gap: 6px;
+    border-radius: 14px;
+  }
+  .ribbon-left {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .track-trigger {
+    width: 100%;
+    justify-content: space-between;
+    padding: 7px 10px;
+    min-height: 44px;
+  }
+  .track-trigger-title { font-size: 13.5px; }
+  .track-trigger-sub { font-size: 11px; }
+
+  #styleGroup {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+  #styleGroup .seg-btn {
+    height: 34px;
+    padding: 0 4px;
+    font-size: 12.5px;
+  }
+
+  #sourceGroup {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  #sourceGroup .seg-btn {
+    height: 34px;
+    padding: 0 8px;
+    font-size: 12.5px;
+  }
+
+  .cond-trigger {
+    width: 100%;
+    min-height: 38px;
+    padding: 6px 10px;
+    justify-content: flex-start;
+    overflow: hidden;
+  }
+  .cond-trigger svg { flex-shrink: 0; }
+  #condSummaryText {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+
+  /* Deck Toolbar: Smooth Horizontal Scroll + Equal Algorithm Switcher */
+  .deck-toolbar {
+    gap: 8px;
+    margin-bottom: 10px !important;
+  }
+  .deck-toolbar-controls {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .seg-scroll {
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    justify-content: flex-start;
+  }
+  .seg-scroll::-webkit-scrollbar { display: none; }
+  .seg-scroll .seg-btn {
+    flex: 0 0 auto;
+    height: 34px;
+    padding: 0 8.5px;
+    font-size: 12px;
+  }
+  .seg-equal-mobile {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .seg-equal-mobile .seg-btn {
+    height: 36px;
+    padding: 0 6px;
+    font-size: 12.5px;
+  }
+  .calc-meta-text {
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  /* Hero Deck Stage */
+  .deck-stage {
+    padding: 12px;
+    gap: 12px;
+    border-radius: 14px;
+  }
+  .deck-stage-head {
+    gap: 8px;
+  }
+  .deck-stage-head strong {
+    font-size: 14.5px !important;
+  }
+  .deck-cards-row {
+    gap: 10px;
+  }
+  .art-frame {
+    aspect-ratio: 3 / 3.65;
+  }
+  .art-name { font-size: 13px; }
+  .art-title { font-size: 10.5px; }
+  .art-skills-bar { padding: 8px 8px 9px; gap: 3px; }
+  .art-sk-line { font-size: 11px; }
+  .art-card-footer { padding: 6px; }
+  .missing-btn {
+    min-height: 36px;
+    font-size: 12px;
+  }
+
+  .insight-box { padding: 12px; }
+  .insight-title {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+  .cov-pill {
+    min-height: 30px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+  }
+
+  /* Missing Strip & Pinned Strip */
+  .missing-strip {
+    padding: 9px 10px;
+    gap: 6px;
+  }
+  .missing-chip { min-height: 32px; }
+
+  /* 3-Generation Lineage Tree Mobile Polish */
+  .lineage-panel {
+    padding: 12px;
+    gap: 10px;
+    border-radius: 14px;
+  }
+  #lineageWorkflowSeg {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  #lineageWorkflowSeg .seg-btn {
+    height: auto;
+    min-height: 40px;
+    padding: 5px 6px;
+    font-size: 11.5px;
+    line-height: 1.25;
+    white-space: normal;
+    text-align: center;
+  }
+  .lineage-row-gp,
+  .lineage-row-parents {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .lineage-node {
+    padding: 8px 9px;
+    gap: 6px;
+  }
+  .lineage-node-top {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .lineage-chara-sel {
+    min-height: 36px !important;
+    font-size: 14px !important;
+    padding: 0 8px;
+  }
+  .gp-skill-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .gp-skill-toggle {
+    min-height: 42px;
+    padding: 8px 9px;
+    font-size: 12px;
+  }
+
+  /* My Support Card Box (Tab 2) */
+  .box-header-actions {
+    width: 100%;
+  }
+  #boxApplyAndGoBtn {
+    flex: 1;
+    min-height: 42px;
+    font-size: 13px;
+  }
+  #boxExportBtn, #boxImportBtn {
+    min-height: 42px;
+    padding: 0 12px;
+  }
+  .box-filter-bar {
+    padding: 10px;
+    gap: 8px;
+  }
+  .type-icon-filters {
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 4px;
+    padding-bottom: 2px;
+  }
+  .type-icon-filters::-webkit-scrollbar { display: none; }
+  .type-filter-btn {
+    width: 34px;
+    height: 36px;
+    flex-shrink: 0;
+  }
+  .type-filter-all {
+    width: auto;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+  .filter-search-input {
+    width: 100%;
+    min-width: 100%;
+    max-width: none;
+  }
+  #boxRaritySeg {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  #boxRaritySeg .seg-btn { height: 36px; padding: 0 6px; }
+  #boxSortSelect {
+    flex: 1;
+    min-width: 128px;
+  }
+  .box-bulk-actions {
+    width: 100%;
+    margin-left: 0;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .box-bulk-actions .btn { min-height: 36px; }
+
+  /* Deck Doctor (Tab 3) */
+  .swap-visual-row {
+    padding: 12px;
+    gap: 10px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .swap-pair {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .swap-visual-row .apply-swap-btn {
+    width: 100%;
+    min-height: 42px;
+    font-size: 13.5px;
+  }
+
+  /* White Skill Explorer (Tab 4) */
+  .skill-item {
+    min-height: 52px;
+    padding: 10px 12px;
+  }
+  .skill-detail-pane {
+    padding: 14px;
+    gap: 12px;
+  }
+
+  /* Native Bottom-Sheet Modals */
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .modal-box,
+  .modal-box.wide {
+    max-width: 100%;
+    max-height: 90dvh;
+    border-radius: 20px 20px 0 0;
+    border-bottom: none;
+    border-left: none;
+    border-right: none;
+    padding-bottom: env(safe-area-inset-bottom);
+    animation: sheetSlideUp 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .modal-head {
+    padding: 18px 16px 12px;
+    position: relative;
+  }
+  .modal-head::before {
+    content: '';
+    position: absolute;
+    top: 7px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.35);
+  }
+  .modal-head .btn {
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+  .modal-body {
+    padding: 14px 16px 24px;
+    gap: 14px;
+    overscroll-behavior: contain;
+  }
+
+  .grid-2 {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .mobile-span-2 {
+    grid-column: 1 / -1;
+  }
+
+  /* Compact Horizontal Card Detail Hero on Mobile */
+  .card-detail-layout {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .card-detail-hero {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+  .card-detail-art {
+    aspect-ratio: 3 / 4;
+  }
+  .card-detail-actions {
+    margin-top: 0;
+  }
+  .card-detail-actions .btn {
+    min-height: 40px;
+    font-size: 12.5px;
+    white-space: normal;
+    line-height: 1.25;
+    padding: 6px 10px;
+  }
+
+  .preset-grid {
+    grid-template-columns: 1fr;
+  }
+  .preset-card {
+    padding: 11px 12px;
+  }
+  .picker-grid {
+    grid-template-columns: 1fr;
+    max-height: 56dvh;
+  }
+
+  /* Toast positioned cleanly above Mobile Bottom Tab Bar */
+  .toast {
+    left: 12px;
+    right: 12px;
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    text-align: center;
+    padding: 11px 14px;
+    border-radius: 12px;
+  }
+
+  /* Interactive Tour Mobile Sizing */
+  .tour-popover {
+    width: calc(100vw - 24px);
+    padding: 16px;
+  }
+  .tour-actions .btn {
+    min-height: 38px;
+  }
+}
+
+/* 3-Column Crisp Card Wall on Phone Screens (<= 540px) */
+@media (max-width: 540px) {
+  .visual-card-wall {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .wall-card { border-radius: 10px; }
+  .wall-card .wall-check { width: 20px; height: 20px; top: 5px; left: 5px; }
+  .wall-card .art-type-icon { width: 22px; height: 22px; top: 5px; right: 5px; }
+  .wall-card .wall-footer { padding: 18px 6px 5px; }
+  .wall-card .wall-name { font-size: 11px; }
+  .wall-card .wall-meta { font-size: 9.5px; }
+  .wall-card .lb-badge-btn {
+    bottom: 36px;
+    right: 4px;
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+  .wall-card .ribbon-missing {
+    bottom: 36px;
+    left: 4px;
+    font-size: 9px;
+    padding: 1px 5px;
+  }
+
+  .holder-grid,
+  .card-rank-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .lineage-node .badge {
+    font-size: 10px;
+    padding: 1px 6px;
+  }
 }
