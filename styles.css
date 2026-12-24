@@ -1848,3 +1848,190 @@ button:focus-visible, input:focus-visible, select:focus-visible {
     padding: 1px 6px;
   }
 }
+
+/* =========================================================================
+   0-TOKEN SCREENSHOT CARD SCANNER UI
+   ========================================================================= */
+.btn-scan {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.22), rgba(16, 185, 129, 0.22));
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.48);
+}
+.btn-scan:hover {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.34), rgba(16, 185, 129, 0.34));
+  color: #e0f2fe;
+  border-color: rgba(56, 189, 248, 0.78);
+}
+
+.scan-dropzone {
+  padding: 20px 16px;
+  transition: border-color var(--ease), background var(--ease);
+}
+
+.scan-preview-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  -webkit-overflow-scrolling: touch;
+}
+.scan-preview-card {
+  flex: 0 0 auto;
+  width: 132px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.scan-preview-card img {
+  width: 100%;
+  height: 146px;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+  background: #0b101b;
+}
+.scan-preview-meta {
+  padding: 5px 7px;
+  font-size: 11px;
+  color: var(--text-2);
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.scan-options-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  background: rgba(12, 18, 30, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+}
+
+.scan-cards-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 8px;
+  max-height: 44vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.scan-item {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  transition: border-color var(--ease), opacity var(--ease);
+}
+.scan-item.checked { border-color: rgba(16, 185, 129, 0.45); }
+.scan-item.is-warn { border-color: rgba(245, 158, 11, 0.52); }
+.scan-item:not(.checked) { opacity: 0.62; }
+
+.scan-item-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.scan-item-check {
+  width: 19px;
+  height: 19px;
+  accent-color: var(--emerald);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.scan-lb-btn {
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 800;
+  background: rgba(14, 165, 233, 0.18);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  flex-shrink: 0;
+  min-height: 28px;
+}
+.scan-lb-btn.lb-low {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.scan-alt-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  font-size: 11px;
+  color: var(--text-3);
+}
+.scan-alt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px 2px 3px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+.scan-alt-pill:hover { border-color: var(--cyan); color: var(--text-1); }
+.scan-alt-pill img { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
+
+.scan-footer-bar {
+  position: sticky;
+  bottom: -24px;
+  z-index: 4;
+  background: var(--bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 0 4px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 768px) {
+  #openScanModalBtn {
+    width: 100%;
+    min-height: 44px;
+    font-size: 13.5px;
+  }
+  .scan-cards-list {
+    grid-template-columns: 1fr;
+    max-height: 42dvh;
+  }
+  .scan-options-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  #scanImportModeSeg {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  #scanImportModeSeg .seg-btn { height: 34px; font-size: 12px; }
+  .scan-footer-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  #scanApplyBtn {
+    width: 100%;
+    min-height: 44px;
+    font-size: 14px;
+  }
+}

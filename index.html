@@ -131,6 +131,10 @@
           <div style="font-size:12px; color:var(--text-2); margin-top:2px;">點選卡面即可亮起加入卡庫（自動存於本機瀏覽器），預設依本場推薦度排列。</div>
         </div>
         <div class="box-header-actions">
+          <button id="openScanModalBtn" class="btn btn-scan btn-sm" type="button" title="上傳手機或電腦截圖，0 Token 自動辨識支援卡與突破數">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            截圖自動識卡
+          </button>
           <button id="boxApplyAndGoBtn" class="btn btn-primary btn-sm" type="button">用我的卡庫算最佳配卡</button>
           <button id="boxExportBtn" class="btn btn-ghost btn-sm" type="button">匯出</button>
           <button id="boxImportBtn" class="btn btn-ghost btn-sm" type="button">匯入</button>
@@ -177,6 +181,10 @@
       <div class="deck-toolbar" style="margin-bottom:14px;">
         <strong style="font-size:16px;">現有配卡體檢（點擊卡面可更換）</strong>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="doctorScanBtn" class="btn btn-scan btn-sm" type="button" title="上傳 6 卡編組截圖，直接自動帶入體檢">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            截圖帶入體檢
+          </button>
           <button id="loadImg4Btn" class="btn btn-secondary btn-sm" type="button">載入圖 4 愛麗速子範例</button>
           <button id="loadBestToDoctorBtn" class="btn btn-ghost btn-sm" type="button">帶入第 1 推薦</button>
           <button id="clearDoctorBtn" class="btn btn-ghost btn-sm" type="button">清空</button>
@@ -508,6 +516,65 @@
     </div>
   </div>
 
+  <!-- MODAL 6: 0-Token Offline Screenshot Card Scanner -->
+  <div id="scanModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="截圖自動識卡">
+    <div class="modal-box wide">
+      <div class="modal-head">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <strong id="scanModalTitle">截圖自動識卡</strong>
+          <span class="badge badge-cyan">0 Token 純離線 · 自動判別 0～4 破</span>
+        </div>
+        <button id="closeScanModalBtn" class="btn btn-xs btn-ghost" type="button">關閉</button>
+      </div>
+      <div class="modal-body">
+        <div id="scanDropzone" class="dropzone scan-dropzone">
+          <div style="font-weight:700; font-size:14px; margin-bottom:4px;">選擇或拖入遊戲截圖（可一次多選多張捲動截圖）</div>
+          <div style="font-size:12px; color:var(--text-2); margin-bottom:12px;">
+            支援「支援卡片一覽／強化」整頁卡牆、「編組資訊」6 張配卡或單卡詳情；全程在你的瀏覽器本機比對卡面，圖片不上傳、免 AI Token。
+          </div>
+          <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap;">
+            <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              選取手機／電腦截圖（可多選）
+              <input id="scanFileInput" type="file" accept="image/*" multiple class="hidden" />
+            </label>
+          </div>
+          <div style="font-size:11px; color:var(--text-3); margin-top:8px;">電腦版也可直接按 Ctrl + V 貼上剪貼簿截圖</div>
+          <div id="scanStatusMsg" style="margin-top:8px; font-size:12.5px; color:var(--cyan); font-weight:600;"></div>
+        </div>
+
+        <div id="scanResultsArea" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <div id="scanSummaryText" style="font-size:13px; font-weight:700; color:var(--text-1);"></div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <label class="btn btn-secondary btn-xs" style="cursor:pointer;">＋ 加傳截圖<input id="scanAddMoreInput" type="file" accept="image/*" multiple class="hidden" /></label>
+              <button id="scanResetBtn" class="btn btn-ghost btn-xs" type="button">清空重掃</button>
+            </div>
+          </div>
+
+          <div id="scanPreviewStrip" class="scan-preview-strip"></div>
+
+          <div id="scanOptionsBar" class="scan-options-bar">
+            <label class="inline-check-label">
+              <input id="scanSyncLbCheck" type="checkbox" checked /> 同步更新偵測突破數 (0破～滿破)
+            </label>
+            <div id="scanImportModeSeg" class="seg">
+              <button type="button" class="seg-btn active-emerald" data-mode="merge">累加至現有卡庫</button>
+              <button type="button" class="seg-btn" data-mode="replace">覆蓋整個卡庫</button>
+            </div>
+          </div>
+
+          <div id="scanCardsList" class="scan-cards-list"></div>
+
+          <div class="scan-footer-bar">
+            <div id="scanSelectedCount" style="font-size:12.5px; color:var(--text-2);" class="tabular">已勾選 0 張</div>
+            <button id="scanApplyBtn" class="btn btn-primary" type="button">匯入這 0 張卡到我的卡庫</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- First-Time Interactive Spotlight Tour -->
   <div id="tourLayer" class="tour-layer hidden" role="dialog" aria-modal="true" aria-label="初次使用導覽">
     <div id="tourShield" class="tour-click-shield"></div>
@@ -533,6 +600,7 @@
 
   <script src="data_bundle.js"></script>
   <script src="engine.js"></script>
+  <script src="scanner.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

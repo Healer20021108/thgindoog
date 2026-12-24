@@ -349,7 +349,7 @@
     document.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') {
         if (tourActive) { endTour(true); return; }
-        ['trackModal', 'condModal', 'cardDetailModal', 'pickerModal', 'csvModal'].forEach(closeModal);
+        ['trackModal', 'condModal', 'cardDetailModal', 'pickerModal', 'csvModal', 'scanModal'].forEach(closeModal);
       }
     });
 
@@ -693,6 +693,7 @@
 
     document.getElementById('copySummaryBtn').addEventListener('click', copyStreamSummary);
     initCsvModal();
+    initScanModal();
     initTour();
   }
 
@@ -1989,6 +1990,321 @@
       a.download = 'data_bundle.js';
       a.click();
       URL.revokeObjectURL(a.href);
+    });
+  }
+
+  // =========================================================================
+  // 0-Token Offline Screenshot Card Scanner Modal (Box & Deck Doctor)
+  // =========================================================================
+  function initScanModal() {
+    const Scanner = window.UmaCardScanner;
+    const modal = document.getElementById('scanModal');
+    const titleEl = document.getElementById('scanModalTitle');
+    const dz = document.getElementById('scanDropzone');
+    const fileInput = document.getElementById('scanFileInput');
+    const addMoreInput = document.getElementById('scanAddMoreInput');
+    const statusEl = document.getElementById('scanStatusMsg');
+    const resultsArea = document.getElementById('scanResultsArea');
+    const summaryEl = document.getElementById('scanSummaryText');
+    const previewStrip = document.getElementById('scanPreviewStrip');
+    const optionsBar = document.getElementById('scanOptionsBar');
+    const cardsList = document.getElementById('scanCardsList');
+    const selectedCountEl = document.getElementById('scanSelectedCount');
+    const applyBtn = document.getElementById('scanApplyBtn');
+    const syncLbCheck = document.getElementById('scanSyncLbCheck');
+
+    if (!modal || !Scanner) return;
+
+    const scanState = {
+      target: 'box',         // 'box' | 'doctor'
+      importMode: 'merge',   // 'merge' | 'replace'
+      screenshots: [],       // [{ fileName, previewUrl, count, elapsedMs }]
+      entries: [],           // [{ uid, cardId, lb, lbDetected, confidence, tier, isBorrowedHint, checked, candidates, expandedAlt }]
+      totalMs: 0,
+    };
+    let uidSeq = 1;
+
+    function resetScan() {
+      scanState.screenshots = [];
+      scanState.entries = [];
+      scanState.totalMs = 0;
+      statusEl.textContent = '';
+      resultsArea.classList.add('hidden');
+      dz.classList.remove('hidden');
+    }
+
+    function openScanFor(target) {
+      scanState.target = target === 'doctor' ? 'doctor' : 'box';
+      titleEl.textContent = scanState.target === 'doctor' ? '截圖帶入配卡體檢' : '截圖自動識卡匯入';
+      optionsBar.classList.toggle('hidden', scanState.target === 'doctor');
+      if (scanState.target === 'doctor') resetScan();
+      openModal('scanModal');
+      // Pre-warm fingerprint DB in background immediately when user opens modal
+      Scanner.ensureFingerprintsLoaded().catch(() => {});
+      renderScanResults();
+    }
+
+    const openBoxScanBtn = document.getElementById('openScanModalBtn');
+    const openDocScanBtn = document.getElementById('doctorScanBtn');
+    if (openBoxScanBtn) openBoxScanBtn.addEventListener('click', () => openScanFor('box'));
+    if (openDocScanBtn) openDocScanBtn.addEventListener('click', () => openScanFor('doctor'));
+    document.getElementById('closeScanModalBtn').addEventListener('click', () => closeModal('scanModal'));
+    modal.addEventListener('click', (ev) => { if (ev.target.id === 'scanModal') closeModal('scanModal'); });
+    document.getElementById('scanResetBtn').addEventListener('click', resetScan);
+
+    document.querySelectorAll('#scanImportModeSeg .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        scanState.importMode = btn.dataset.mode;
+        document.querySelectorAll('#scanImportModeSeg .seg-btn').forEach(b => b.classList.toggle('active-emerald', b === btn));
+      });
+    });
+
+    async function handleFiles(fileList) {
+      const files = Array.from(fileList || []).filter(f => f && f.type && f.type.startsWith('image/'));
+      if (!files.length) { showToast('請選擇 PNG / JPG 截圖圖片檔'); return; }
+
+      statusEl.textContent = `正在載入離線指紋庫並掃描 ${files.length} 張截圖...`;
+      try {
+        await Scanner.ensureFingerprintsLoaded();
+        let addedCount = 0;
+
+        for (let fi = 0; fi < files.length; fi++) {
+          const f = files[fi];
+          statusEl.textContent = `掃描中（${fi + 1}/${files.length}）：${f.name || '截圖'}...`;
+          const res = await Scanner.scanImageFile(f);
+          scanState.totalMs += res.elapsedMs;
+          scanState.screenshots.push({
+            fileName: res.fileName,
+            previewUrl: res.previewUrl,
+            count: res.detections.length,
+            elapsedMs: res.elapsedMs,
+          });
+
+          for (const det of res.detections) {
+            if (!db.cardById.has(det.cardId)) continue;
+            if (scanState.target === 'box') {
+              // Deduplicate across multiple scrolling box screenshots
+              const existing = scanState.entries.find(e => e.cardId === det.cardId);
+              if (existing) {
+                if (det.confidence > existing.confidence) {
+                  existing.confidence = det.confidence;
+                  existing.tier = det.tier;
+                  existing.candidates = det.candidates;
+                }
+                if (det.lbDetected && det.lb > existing.lb) {
+                  existing.lb = det.lb;
+                  existing.lbDetected = true;
+                }
+                continue;
+              }
+            }
+            scanState.entries.push({
+              uid: uidSeq++,
+              cardId: det.cardId,
+              lb: det.lb,
+              lbDetected: Boolean(det.lbDetected),
+              confidence: det.confidence,
+              tier: det.tier,
+              isBorrowedHint: Boolean(det.isBorrowedHint),
+              // In box mode, auto-untick detected borrowed cards so user doesn't pollute own box
+              checked: scanState.target === 'doctor' ? true : !det.isBorrowedHint,
+              candidates: det.candidates || [],
+              expandedAlt: det.tier !== 'high',
+            });
+            addedCount++;
+          }
+        }
+
+        if (scanState.entries.length === 0) {
+          statusEl.textContent = '未偵測到支援卡卡面。請確認截圖包含完整的「支援卡片一覽／強化」卡牆或「編組資訊」6 卡列。';
+          resultsArea.classList.remove('hidden');
+          renderScanResults();
+        } else {
+          statusEl.textContent = '';
+          dz.classList.add('hidden');
+          resultsArea.classList.remove('hidden');
+          renderScanResults();
+          showToast(`掃描完成！辨識出 ${scanState.entries.length} 張支援卡（${scanState.totalMs} ms）`);
+        }
+      } catch (err) {
+        statusEl.textContent = `掃描失敗：${err.message || err}`;
+      }
+    }
+
+    fileInput.addEventListener('change', (ev) => { handleFiles(ev.target.files); ev.target.value = ''; });
+    addMoreInput.addEventListener('change', (ev) => { handleFiles(ev.target.files); ev.target.value = ''; });
+    dz.addEventListener('dragover', (ev) => { ev.preventDefault(); dz.classList.add('dragover'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+    dz.addEventListener('drop', (ev) => { ev.preventDefault(); dz.classList.remove('dragover'); handleFiles(ev.dataTransfer.files); });
+
+    // Support Ctrl+V clipboard screenshot paste while Scan Modal is open
+    document.addEventListener('paste', (ev) => {
+      if (!modal.classList.contains('open')) return;
+      const items = ev.clipboardData && ev.clipboardData.items;
+      if (!items) return;
+      const imgs = [];
+      for (const it of items) {
+        if (it.type && it.type.startsWith('image/')) {
+          const f = it.getAsFile();
+          if (f) imgs.push(f);
+        }
+      }
+      if (imgs.length) {
+        ev.preventDefault();
+        handleFiles(imgs);
+      }
+    });
+
+    function renderScanResults() {
+      if (!scanState.screenshots.length) {
+        resultsArea.classList.add('hidden');
+        dz.classList.remove('hidden');
+        return;
+      }
+
+      summaryEl.textContent = `已掃描 ${scanState.screenshots.length} 張截圖 · 辨識 ${scanState.entries.length} 張卡 · 共 ${scanState.totalMs} ms`;
+      previewStrip.innerHTML = scanState.screenshots.map((sc, i) => `
+        <div class="scan-preview-card" title="${esc(sc.fileName)}">
+          <img src="${sc.previewUrl}" alt="截圖 #${i + 1}" />
+          <div class="scan-preview-meta tabular">
+            <span>圖 #${i + 1}</span>
+            <span class="${sc.count > 0 ? 'text-emerald' : 'text-rose'}">${sc.count} 張</span>
+          </div>
+        </div>
+      `).join('');
+
+      if (!scanState.entries.length) {
+        cardsList.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:24px; color:var(--text-3);">未偵測到支援卡，請試著上傳更清晰的遊戲原圖截圖。</div>`;
+      } else {
+        cardsList.innerHTML = scanState.entries.map((ent) => {
+          const c = db.cardById.get(ent.cardId);
+          if (!c) return '';
+          const confCls = ent.tier === 'high' ? 'badge-emerald' : 'badge-amber';
+          const altCands = ent.candidates.filter(x => x.id !== ent.cardId && db.cardById.has(x.id)).slice(0, 2);
+          return `
+            <div class="scan-item ${ent.checked ? 'checked' : ''} ${ent.isBorrowedHint || ent.tier !== 'high' ? 'is-warn' : ''}" data-uid="${ent.uid}">
+              <div class="scan-item-top">
+                <input type="checkbox" class="scan-item-check" data-toggle-uid="${ent.uid}" ${ent.checked ? 'checked' : ''} />
+                <div class="thumb-sq" style="width:44px; height:44px;">
+                  <img referrerpolicy="no-referrer" src="${cardThumbUrl(c.id)}" alt="${esc(c.name)}" />
+                </div>
+                <div style="min-width:0; flex:1;">
+                  <div style="font-weight:700; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(c.name)} <span style="font-weight:500; font-size:11px; color:var(--text-2);">[${esc(c.title)}]</span></div>
+                  <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:2px;">
+                    <span class="badge badge-muted">${esc(c.rarity)} ${esc(c.type)}</span>
+                    <span class="badge ${confCls} tabular">${ent.confidence}%${ent.tier === 'high' ? '' : ' 請確認'}</span>
+                    ${ent.isBorrowedHint ? `<span class="badge badge-amber">疑似租借</span>` : ''}
+                  </div>
+                </div>
+                <button type="button" class="scan-lb-btn ${ent.lb < 4 ? 'lb-low' : ''}" data-lb-uid="${ent.uid}" title="點擊調整突破數（0破～滿破）">${LB_LABELS[ent.lb]}</button>
+              </div>
+              ${altCands.length && ent.expandedAlt ? `
+                <div class="scan-alt-row">
+                  <span>誤判？改選：</span>
+                  ${altCands.map(alt => {
+                    const ac = db.cardById.get(alt.id);
+                    return `<button type="button" class="scan-alt-pill" data-swap-uid="${ent.uid}" data-swap-id="${esc(ac.id)}">
+                      <img referrerpolicy="no-referrer" src="${cardThumbUrl(ac.id)}" alt="${esc(ac.name)}" />
+                      <span>${esc(ac.name)}(${alt.pct}%)</span>
+                    </button>`;
+                  }).join('')}
+                </div>
+              ` : (altCands.length ? `
+                <div style="display:flex; justify-content:flex-end; margin-top:-3px;">
+                  <button type="button" class="btn btn-xs btn-ghost" style="min-height:22px; font-size:10.5px; padding:0 7px; border:none;" data-expand-alt="${ent.uid}">展開候選卡 ▾</button>
+                </div>
+              ` : '')}
+            </div>
+          `;
+        }).join('');
+      }
+
+      const selEntries = scanState.entries.filter(e => e.checked);
+      selectedCountEl.textContent = `已勾選 ${selEntries.length} / ${scanState.entries.length} 張`;
+      applyBtn.disabled = selEntries.length === 0;
+      applyBtn.textContent = scanState.target === 'doctor'
+        ? `帶入前 ${Math.min(6, selEntries.length)} 張卡到配卡體檢`
+        : `匯入這 ${selEntries.length} 張卡到我的卡庫`;
+
+      cardsList.querySelectorAll('[data-toggle-uid]').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const ent = scanState.entries.find(e => e.uid === Number(chk.dataset.toggleUid));
+          if (ent) { ent.checked = chk.checked; renderScanResults(); }
+        });
+      });
+      cardsList.querySelectorAll('[data-lb-uid]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const ent = scanState.entries.find(e => e.uid === Number(btn.dataset.lbUid));
+          if (ent) {
+            ent.lb = (ent.lb + 4) % 5; // 4->3->2->1->0->4
+            ent.lbDetected = true;
+            renderScanResults();
+          }
+        });
+      });
+      cardsList.querySelectorAll('[data-swap-uid]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const ent = scanState.entries.find(e => e.uid === Number(btn.dataset.swapUid));
+          if (ent) {
+            ent.cardId = btn.dataset.swapId;
+            ent.tier = 'high';
+            ent.checked = true;
+            ent.expandedAlt = false;
+            renderScanResults();
+          }
+        });
+      });
+      cardsList.querySelectorAll('[data-expand-alt]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const ent = scanState.entries.find(e => e.uid === Number(btn.dataset.expandAlt));
+          if (ent) {
+            ent.expandedAlt = true;
+            renderScanResults();
+          }
+        });
+      });
+    }
+
+    applyBtn.addEventListener('click', () => {
+      const chosen = scanState.entries.filter(e => e.checked && db.cardById.has(e.cardId));
+      if (!chosen.length) return;
+
+      if (scanState.target === 'doctor') {
+        const ids = chosen.slice(0, 6).map(e => e.cardId);
+        while (ids.length < 6) ids.push('');
+        state.doctorSlotIds = ids;
+        if (latestCalc) latestCalc.doctorRes = null;
+        closeModal('scanModal');
+        switchTab('doctor');
+        recalculate();
+        showToast(`已從截圖帶入 ${chosen.slice(0, 6).length} 張支援卡並完成體檢！`);
+        return;
+      }
+
+      // Box Import Mode
+      if (scanState.importMode === 'replace') {
+        ownedCardIds.clear();
+        cardLbs = {};
+      }
+      const syncLb = syncLbCheck.checked;
+      let added = 0;
+      for (const ent of chosen) {
+        if (!ownedCardIds.has(ent.cardId)) added++;
+        ownedCardIds.add(ent.cardId);
+        missingCardIds.delete(ent.cardId);
+        if (syncLb && ent.lbDetected) {
+          setCardLb(ent.cardId, ent.lb);
+        }
+      }
+      saveStoredBox();
+      saveStoredMissing();
+      saveStoredLbs();
+      reconcileStoredState();
+      populateFriendDropdown();
+      syncQuickControls();
+      closeModal('scanModal');
+      recalculate();
+      showToast(`截圖匯入成功！新增 ${added} 張（目前卡庫共 ${ownedCardIds.size} 張）`);
     });
   }
 
