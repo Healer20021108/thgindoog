@@ -9,9 +9,12 @@
   const E = window.UmaFormulaEngine;
   const STORAGE_BOX_KEY = 'umaspark_owned_cards_v1';
   const STORAGE_MISSING_KEY = 'umaspark_missing_cards_v1';
+  const STORAGE_LBS_KEY = 'umaspark_card_lbs_v1';
+  const STORAGE_LINEAGE_KEY = 'umaspark_lineage_v3';
   const STORAGE_SETTINGS_KEY = 'umaspark_settings_v1';
   const STORAGE_TOUR_KEY = 'umaspark_tour_done_v1';
   const QUICK_LINEAGE_CHARAS = ['愛麗速子', '成田路', '富士奇石', '小栗帽', '北部玄駒', '萊茵實力'];
+  const LB_LABELS = ['0破', '1破', '2破', '3破', '滿破'];
 
   // Official Uma Musume Type Icon Map (verified HTTP 200 on GameTora)
   const TYPE_ICON_URL = {
@@ -44,7 +47,13 @@
     useBox: false,
     allowBorrow: true,
     allowSR: true,
-    objectiveMode: 'expected', // 'expected' (v2 probabilistic) | 'coverage' (exact B&B)
+    scenarioKey: 'island',     // 'island' | 'standard' | 'compact'
+    customSpBudget: null,      // optional numeric override
+    valuationMode: 'physics',  // 'physics' (v3 1D 馬身 E[ΔL]) | 'classic' (v2 0-10)
+    bondUnique: false,         // optional bond >= 80 SP unique bonus
+    parentAff: 105,
+    gpAff: 21,
+    objectiveMode: 'expected', // 'expected' (v3 Exact Dual B&B) | 'coverage' (Exact Coverage B&B)
     pinnedSkills: [],
     activeTab: 'decks',        // decks | box | doctor | explorer
     activeDeckRank: '0',       // '0' | '1' | '2' | '3' | 'dual'
@@ -52,14 +61,19 @@
     boxRarityFilter: 'SSR',
     explorerMode: 'skills',    // skills | cards
     selectedSkillName: null,
-    dualLeft: '愛麗速子',
-    dualRight: '小栗帽',
+    // 3-Generation 6-Ancestor Lineage Tree State
+    lineageWorkflow: 'parents_only', // 'parents_only' | 'fresh'
+    lineageActiveNode: 0,            // 0=左親, 1=右親, 2..5=4祖輩
+    lineageCharas: ['北部玄駒', '萊茵實力', '愛麗速子', '成田路', '富士奇石', '小栗帽'],
+    lineageGpSkills: { 2: [], 3: [], 4: [], 5: [] },
+    lineageShowAllP: false,
     doctorSlotIds: ['30257', '30134', '30032', '30242', '30233', '30082'],
     pickerSlotIdx: -1,
   };
 
   let ownedCardIds = new Set(loadStoredBox());
   let missingCardIds = new Set(loadStoredMissing());
+  let cardLbs = loadStoredLbs();
   let latestCalc = null;
   let pendingSkillsCsv = null;
   let pendingCardsCsv = null;
@@ -86,6 +100,50 @@
   function saveStoredMissing() {
     try { localStorage.setItem(STORAGE_MISSING_KEY, JSON.stringify(Array.from(missingCardIds))); } catch {}
   }
+  function loadStoredLbs() {
+    try {
+      const raw = localStorage.getItem(STORAGE_LBS_KEY);
+      if (!raw) return {};
+      const obj = JSON.parse(raw);
+      return obj && typeof obj === 'object' ? obj : {};
+    } catch { return {}; }
+  }
+  function saveStoredLbs() {
+    try { localStorage.setItem(STORAGE_LBS_KEY, JSON.stringify(cardLbs)); } catch {}
+  }
+  function loadStoredLineage() {
+    try {
+      const raw = localStorage.getItem(STORAGE_LINEAGE_KEY);
+      if (!raw) return;
+      const obj = JSON.parse(raw);
+      if (!obj || typeof obj !== 'object') return;
+      if (obj.workflow === 'fresh' || obj.workflow === 'parents_only') state.lineageWorkflow = obj.workflow;
+      if (Array.isArray(obj.charas) && obj.charas.length === 6) state.lineageCharas = obj.charas.map(x => String(x || ''));
+      if (obj.gpSkills && typeof obj.gpSkills === 'object') {
+        for (const k of [2, 3, 4, 5]) {
+          state.lineageGpSkills[k] = Array.isArray(obj.gpSkills[k]) ? obj.gpSkills[k].map(String) : [];
+        }
+      }
+    } catch {}
+  }
+  function saveStoredLineage() {
+    try {
+      localStorage.setItem(STORAGE_LINEAGE_KEY, JSON.stringify({
+        workflow: state.lineageWorkflow,
+        charas: state.lineageCharas,
+        gpSkills: state.lineageGpSkills,
+      }));
+    } catch {}
+  }
+  function getCardLb(cardId) {
+    return Object.prototype.hasOwnProperty.call(cardLbs, cardId) ? cardLbs[cardId] : 4;
+  }
+  function setCardLb(cardId, lb) {
+    const clamped = Math.max(0, Math.min(4, parseInt(lb, 10) || 0));
+    if (clamped === 4) delete cardLbs[cardId];
+    else cardLbs[cardId] = clamped;
+    saveStoredLbs();
+  }
   function loadStoredSettings() {
     try {
       const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
@@ -95,6 +153,12 @@
       if (typeof s.allowBorrow === 'boolean') state.allowBorrow = s.allowBorrow;
       if (typeof s.allowSR === 'boolean') state.allowSR = s.allowSR;
       if (s.objectiveMode === 'expected' || s.objectiveMode === 'coverage') state.objectiveMode = s.objectiveMode;
+      if (s.scenarioKey && E.SCENARIO_PRESETS[s.scenarioKey]) state.scenarioKey = s.scenarioKey;
+      if (s.valuationMode === 'physics' || s.valuationMode === 'classic') state.valuationMode = s.valuationMode;
+      if (typeof s.bondUnique === 'boolean') state.bondUnique = s.bondUnique;
+      if (typeof s.customSpBudget === 'number' && s.customSpBudget >= 400) state.customSpBudget = s.customSpBudget;
+      if (typeof s.parentAff === 'number' && s.parentAff >= 0) state.parentAff = s.parentAff;
+      if (typeof s.gpAff === 'number' && s.gpAff >= 0) state.gpAff = s.gpAff;
       if (s.friendCardId !== undefined) state.friendCardId = String(s.friendCardId || '');
     } catch {}
   }
@@ -105,6 +169,12 @@
         allowBorrow: state.allowBorrow,
         allowSR: state.allowSR,
         objectiveMode: state.objectiveMode,
+        scenarioKey: state.scenarioKey,
+        valuationMode: state.valuationMode,
+        bondUnique: state.bondUnique,
+        customSpBudget: state.customSpBudget,
+        parentAff: state.parentAff,
+        gpAff: state.gpAff,
         friendCardId: state.friendCardId,
       }));
     } catch {}
@@ -145,7 +215,7 @@
   }
 
   // =========================================================================
-  // Core Pure-Formula Recalculation (with smart on-demand Doctor & Dual)
+  // Core Pure-Formula Recalculation (v3 Engine + Smart On-Demand Doctor & Lineage)
   // =========================================================================
   function getOptOptions() {
     return {
@@ -154,8 +224,12 @@
       excludeCardIds: Array.from(missingCardIds),
       useBox: state.useBox,
       ownedCardIds: Array.from(ownedCardIds),
+      cardLbs,
       allowBorrow: state.allowBorrow,
       allowSR: state.allowSR,
+      scenarioKey: state.scenarioKey,
+      customSpBudget: state.customSpBudget,
+      valuationMode: state.valuationMode,
       objectiveMode: state.objectiveMode,
       pinnedSkills: state.pinnedSkills,
       topN: 4,
@@ -168,17 +242,28 @@
       style: state.style,
       staminaMode: state.staminaMode,
       innateSkills: state.innateSkills,
+      valuationMode: state.valuationMode,
+      scenarioKey: state.scenarioKey,
+      customSpBudget: state.customSpBudget,
+      cardLbs,
+      useBox: state.useBox,
+      ownedCardIds: Array.from(ownedCardIds),
+      includeUniqueBonus: true,
+      bondLevel: state.bondUnique ? 80 : 0,
+      friendCardId: state.friendCardId || null,
     };
     const skillEval = E.evaluateAllSkills(db, state.track, config);
     const cardEvals = E.evaluateAllCards(db, skillEval, config);
     const optOptions = getOptOptions();
 
     const singleRes = E.findBestDecks(cardEvals, skillEval, optOptions);
-    const dualRes = state.activeDeckRank === 'dual'
-      ? E.findComplementaryDecks(cardEvals, skillEval, {
+    const treeRes = state.activeDeckRank === 'dual'
+      ? E.optimizeLineageTree(cardEvals, skillEval, {
           ...optOptions,
-          leftExclude: state.dualLeft,
-          rightExclude: state.dualRight,
+          workflow: state.lineageWorkflow,
+          nodeCharas: state.lineageCharas,
+          gpOwnedSkills: state.lineageGpSkills,
+          affinity: { parentAff: state.parentAff, gpAff: state.gpAff },
         })
       : null;
     const doctorRes = state.activeTab === 'doctor'
@@ -190,7 +275,7 @@
       state.selectedSkillName = skillEval.scoredList[0] ? skillEval.scoredList[0].name : null;
     }
 
-    latestCalc = { skillEval, cardEvals, singleRes, dualRes, doctorRes, elapsedMs };
+    latestCalc = { skillEval, cardEvals, singleRes, treeRes, doctorRes, elapsedMs };
     renderAll();
   }
 
@@ -203,14 +288,16 @@
     }
   }
 
-  function ensureDualCalc() {
+  function ensureTreeCalc() {
     if (!latestCalc) return;
-    if (!latestCalc.dualRes) {
+    if (!latestCalc.treeRes) {
       const t0 = performance.now();
-      latestCalc.dualRes = E.findComplementaryDecks(latestCalc.cardEvals, latestCalc.skillEval, {
+      latestCalc.treeRes = E.optimizeLineageTree(latestCalc.cardEvals, latestCalc.skillEval, {
         ...getOptOptions(),
-        leftExclude: state.dualLeft,
-        rightExclude: state.dualRight,
+        workflow: state.lineageWorkflow,
+        nodeCharas: state.lineageCharas,
+        gpOwnedSkills: state.lineageGpSkills,
+        affinity: { parentAff: state.parentAff, gpAff: state.gpAff },
       });
       latestCalc.elapsedMs = Math.max(1, Math.round(performance.now() - t0));
     }
@@ -221,6 +308,7 @@
   // =========================================================================
   function init() {
     loadStoredSettings();
+    loadStoredLineage();
     reconcileStoredState();
 
     // Populate modals & dropdowns
@@ -289,18 +377,17 @@
       });
     });
 
-    // Deck Rank Switcher (#1 / #2 / #3 / #4 / Dual) — cached switch when not dual!
+    // Deck Rank Switcher (#1 / #2 / #3 / #4 / 3-Gen Lineage Tree)
     document.querySelectorAll('#deckRankSwitcher .seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         state.activeDeckRank = btn.dataset.rank;
         document.querySelectorAll('#deckRankSwitcher .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
-        document.getElementById('dualControls').classList.toggle('hidden', state.activeDeckRank !== 'dual');
-        if (state.activeDeckRank === 'dual') ensureDualCalc();
+        if (state.activeDeckRank === 'dual') ensureTreeCalc();
         renderAll();
       });
     });
 
-    // Algorithm Mode Switcher (v2 Expected White Sparks vs Exact Full-Pool B&B)
+    // Algorithm Mode Switcher (v3 Exact Dual B&B vs Exact Coverage B&B)
     document.querySelectorAll('#algoModeSwitcher .seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         state.objectiveMode = btn.dataset.algo;
@@ -310,18 +397,65 @@
       });
     });
 
-    document.getElementById('dualLeftSelect').addEventListener('change', (ev) => {
-      state.dualLeft = ev.target.value;
-      if (latestCalc) latestCalc.dualRes = null;
-      ensureDualCalc();
-      renderAll();
+    // v3 Scenario Preset, Valuation Mode, Custom SP, Affinity & Bond Unique Controls
+    document.querySelectorAll('#scenarioGroup .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.scenarioKey = btn.dataset.scen;
+        saveStoredSettings();
+        syncQuickControls();
+        recalculate();
+      });
     });
-    document.getElementById('dualRightSelect').addEventListener('change', (ev) => {
-      state.dualRight = ev.target.value;
-      if (latestCalc) latestCalc.dualRes = null;
-      ensureDualCalc();
-      renderAll();
+    document.querySelectorAll('#valuationGroup .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.valuationMode = btn.dataset.val;
+        saveStoredSettings();
+        syncQuickControls();
+        recalculate();
+      });
     });
+    const spIn = document.getElementById('customSpInput');
+    if (spIn) {
+      spIn.value = state.customSpBudget ? String(state.customSpBudget) : '';
+      spIn.addEventListener('change', () => {
+        const v = parseInt(spIn.value, 10);
+        state.customSpBudget = Number.isFinite(v) && v >= 400 ? v : null;
+        if (!state.customSpBudget) spIn.value = '';
+        saveStoredSettings();
+        recalculate();
+      });
+    }
+    const pAffIn = document.getElementById('parentAffInput');
+    const gAffIn = document.getElementById('gpAffInput');
+    if (pAffIn) {
+      pAffIn.value = String(state.parentAff);
+      pAffIn.addEventListener('change', () => {
+        state.parentAff = Math.max(0, Math.min(300, parseInt(pAffIn.value, 10) || 0));
+        saveStoredSettings();
+        if (latestCalc) latestCalc.treeRes = null;
+        if (state.activeDeckRank === 'dual') ensureTreeCalc();
+        renderAll();
+      });
+    }
+    if (gAffIn) {
+      gAffIn.value = String(state.gpAff);
+      gAffIn.addEventListener('change', () => {
+        state.gpAff = Math.max(0, Math.min(200, parseInt(gAffIn.value, 10) || 0));
+        saveStoredSettings();
+        if (latestCalc) latestCalc.treeRes = null;
+        if (state.activeDeckRank === 'dual') ensureTreeCalc();
+        renderAll();
+      });
+    }
+    const bondToggle = document.getElementById('bondUniqueToggle');
+    if (bondToggle) {
+      bondToggle.checked = state.bondUnique;
+      bondToggle.addEventListener('change', (ev) => {
+        state.bondUnique = ev.target.checked;
+        saveStoredSettings();
+        recalculate();
+      });
+    }
 
     // Custom track inputs inside Track Modal (clears preset geometry so engine synthesizes fresh intervals)
     const trackFields = [
@@ -467,13 +601,14 @@
         exportedAt: new Date().toISOString(),
         ownedCardIds: Array.from(ownedCardIds),
         missingCardIds: Array.from(missingCardIds),
+        cardLbs,
       }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = `umaspark_box_${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(a.href);
-      showToast('已下載卡庫與無此卡備份 JSON');
+      showToast('已下載卡庫、突破數與無此卡備份 JSON');
     });
     document.getElementById('boxImportBtn').addEventListener('click', () => document.getElementById('boxImportInput').click());
     document.getElementById('boxImportInput').addEventListener('change', (ev) => {
@@ -487,6 +622,15 @@
           ownedCardIds = new Set(ids.map(String).filter(id => db.cardById.has(id)));
           if (!Array.isArray(obj) && Array.isArray(obj.missingCardIds)) {
             missingCardIds = new Set(obj.missingCardIds.map(String).filter(id => db.cardById.has(id) && !ownedCardIds.has(id)));
+          }
+          if (!Array.isArray(obj) && obj.cardLbs && typeof obj.cardLbs === 'object') {
+            const cleanLbs = {};
+            for (const [k, v] of Object.entries(obj.cardLbs)) {
+              const n = parseInt(v, 10);
+              if (db.cardById.has(k) && n >= 0 && n <= 3) cleanLbs[k] = n;
+            }
+            cardLbs = cleanLbs;
+            saveStoredLbs();
           }
           reconcileStoredState();
           populateFriendDropdown();
@@ -619,10 +763,6 @@
   function populateCharaDropdowns() {
     const opts = db.allCharacterNames.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
     document.getElementById('extraExcludeSelect').innerHTML = `<option value="">＋ 加入其他角色排除...</option>` + opts;
-    document.getElementById('dualLeftSelect').innerHTML = `<option value="">不排除任何角色</option>` + opts;
-    document.getElementById('dualRightSelect').innerHTML = `<option value="">不排除任何角色</option>` + opts;
-    document.getElementById('dualLeftSelect').value = state.dualLeft;
-    document.getElementById('dualRightSelect').value = state.dualRight;
   }
 
   function syncTrackInputs() {
@@ -649,6 +789,8 @@
     document.querySelectorAll('#sourceGroup .seg-btn').forEach(b => b.classList.toggle('active-emerald', (b.dataset.src === 'box') === state.useBox));
     document.querySelectorAll('#staminaGroup .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.stam === state.staminaMode));
     document.querySelectorAll('#algoModeSwitcher .seg-btn').forEach(b => b.classList.toggle('active-emerald', b.dataset.algo === state.objectiveMode));
+    document.querySelectorAll('#scenarioGroup .seg-btn').forEach(b => b.classList.toggle('active-emerald', b.dataset.scen === state.scenarioKey));
+    document.querySelectorAll('#valuationGroup .seg-btn').forEach(b => b.classList.toggle('active-emerald', b.dataset.val === state.valuationMode));
   }
 
   function renderExcludeChips() {
@@ -793,10 +935,13 @@
 
     // Condition summary button text
     const fCard = state.friendCardId ? db.cardById.get(state.friendCardId) : null;
+    const scenObj = E.SCENARIO_PRESETS[state.scenarioKey] || E.SCENARIO_PRESETS.island;
     const condParts = [
+      state.customSpBudget ? `${state.customSpBudget}SP` : scenObj.shortLabel,
+      state.valuationMode === 'physics' ? '馬身v3' : '經典v2',
       fCard ? `友人：${fCard.name}` : '無綁定友人',
       state.excludeCharaNames.length ? `排除：${state.excludeCharaNames.join('/')}` : null,
-      state.innateSkills.length ? `自帶降權(${state.innateSkills.length})` : null,
+      state.innateSkills.length ? `自帶(${state.innateSkills.length})` : null,
     ].filter(Boolean);
     document.getElementById('condSummaryText').textContent = condParts.join(' · ');
 
@@ -831,8 +976,11 @@
       missStrip.classList.add('hidden');
     }
 
+    const modeStr = state.objectiveMode === 'expected'
+      ? (state.valuationMode === 'physics' ? 'v3 馬身物理＋Exact Dual B&B' : 'v3 經典期望＋Exact Dual B&B')
+      : 'Exact B&B 全域最優';
     document.getElementById('calcMetaText').textContent =
-      `${state.objectiveMode === 'expected' ? 'v2 機率期望' : 'Exact B&B 全域最優'} · 有效白技 ${latestCalc.skillEval.scoredList.length} 項 · 避坑 ${latestCalc.skillEval.trapList.length} 項 · ${latestCalc.elapsedMs} ms`;
+      `${modeStr} · 有效白技 ${latestCalc.skillEval.scoredList.length} 項 · 避坑 ${latestCalc.skillEval.trapList.length} 項 · ${latestCalc.elapsedMs} ms`;
 
     renderActiveTab();
   }
@@ -857,8 +1005,10 @@
     const isOwned = ownedCardIds.has(c.id);
 
     const topHints = ce.goodHints.slice(0, 3);
-    const extraEvt = ce.goodEvents.find(e => !e.alreadyHint);
+    const chosenBranch = ce.chosenGoldBranch || (options && options.chosenBranches && options.chosenBranches[c.id]);
+    const extraEvt = !chosenBranch ? ce.goodEvents.find(e => !e.alreadyHint) : null;
     const typeIcon = TYPE_ICON_URL[c.type] || '';
+    const showLbTag = state.useBox && isOwned && !isBorrowed && c.activeLb != null && c.activeLb < 4;
 
     return `
       <div class="art-card ${isBorrowed ? 'is-borrowed' : ''} ${isOwned && !isBorrowed ? 'is-owned-glow' : ''}" data-inspect-id="${esc(c.id)}">
@@ -866,7 +1016,7 @@
           <img class="art-img" referrerpolicy="no-referrer" loading="lazy" src="${cardArtUrl(c.id)}" alt="${esc(c.fullName)}" onerror="this.onerror=null;this.src='${cardThumbUrl(c.id)}';" />
           <div class="art-top-left">
             <span class="rarity-chip rarity-${esc(c.rarity)}">${esc(c.rarity)}</span>
-            ${isBorrowed ? `<span class="ribbon-borrow">好友租借</span>` : (isOwned ? `<span class="ribbon-owned">✓ 已擁有</span>` : '')}
+            ${isBorrowed ? `<span class="ribbon-borrow">好友租借</span>` : (isOwned ? `<span class="ribbon-owned">${showLbTag ? LB_LABELS[c.activeLb] : '✓ 已擁有'}</span>` : '')}
           </div>
           ${typeIcon ? `<div class="art-type-icon" title="${esc(c.type)}"><img referrerpolicy="no-referrer" src="${typeIcon}" alt="${esc(c.type)}" /></div>` : ''}
           <div class="art-scrim">
@@ -876,8 +1026,9 @@
         </div>
         <div class="art-skills-bar">
           ${topHints.map(h => `<div class="art-sk-line ${h.tier === 'T0' ? 't0' : ''}"><span>${esc(h.name)}</span></div>`).join('')}
+          ${chosenBranch ? `<div class="art-sk-line evt" title="此多金技卡於本場最佳事件選項"><span>選：${esc(chosenBranch.join('＋'))} ★</span></div>` : ''}
           ${extraEvt ? `<div class="art-sk-line evt"><span>事：${esc(extraEvt.white)}${extraEvt.isGold ? ' ★' : ''}</span></div>` : ''}
-          ${!topHints.length && !extraEvt ? `<div class="art-sk-line text-muted"><span>${isFriend ? '劇本強化／事件' : '點卡看詳情'}</span></div>` : ''}
+          ${!topHints.length && !extraEvt && !chosenBranch ? `<div class="art-sk-line text-muted"><span>${isFriend ? '劇本強化／事件' : '點卡看詳情'}</span></div>` : ''}
         </div>
         ${options && options.allowMarkMissing ? `
           <div class="art-card-footer">
@@ -904,18 +1055,21 @@
   }
 
   // =========================================================================
-  // TAB 1: Hero 6-Card Deck Showcase
+  // TAB 1: Hero 6-Card Deck Showcase + 3-Generation 6-Ancestor Lineage Tree
   // =========================================================================
   function renderSingleDeckStage(deck, heading, coreTotal) {
     const idsStr = deck.cards.map(x => x.card.id).join(',');
     const isExp = state.objectiveMode === 'expected' && deck.expectedValue !== null;
+    const isPhys = state.valuationMode === 'physics';
+    const valStr = isPhys ? `期望 +${deck.expectedValue.toFixed(2)} 馬身` : `期望值 ${deck.expectedValue.toFixed(1)}`;
+    const certTag = deck.certified ? ' · Exact認證' : '';
     const metricBadges = isExp
-      ? `<span class="badge badge-emerald tabular" title="考量靈感機率、提示池稀釋、SP預算與金技2×白因子率的綜合期望值">期望值 ${deck.expectedValue.toFixed(1)} · 預計 ${deck.expectedSparks.toFixed(1)} 顆白因子</span>
+      ? `<span class="badge badge-emerald tabular" title="v3 全卡池對偶分支定界＋多金自選＋SP預算模型">${valStr} · 預計 ${deck.expectedSparks.toFixed(1)} 顆白因子</span>
          <span class="badge badge-cyan tabular">核心覆蓋 ${deck.hitCores.length} / ${coreTotal}（期望 ${deck.expectedCoreSparks.toFixed(2)} 顆）</span>
-         <span class="badge badge-muted tabular" title="預估白技SP花費／預算，以及總涵蓋有效白技數">SP ${deck.spSpent}/${deck.spBudget} · ${deck.coveredSkillCount} 技</span>`
+         <span class="badge badge-muted tabular" title="預估白技SP花費／預算，以及總涵蓋有效白技數">SP ${deck.spSpent}/${deck.spBudget} · ${deck.coveredSkillCount} 技${certTag}</span>`
       : `<span class="badge badge-emerald tabular">核心覆蓋 ${deck.hitCores.length} / ${coreTotal}</span>
          <span class="badge badge-cyan tabular">${deck.certified ? 'Exact 全域最優 · ' : ''}評分 ${deck.total}</span>
-         <span class="badge badge-muted tabular">共 ${deck.coveredSkillCount} 種有效白技${deck.expectedValue != null ? ` · 期望 ${deck.expectedValue.toFixed(1)}` : ''}</span>`;
+         <span class="badge badge-muted tabular">共 ${deck.coveredSkillCount} 種有效白技${deck.expectedValue != null ? ` · ${valStr}` : ''}</span>`;
 
     return `
       <div class="deck-stage" style="margin-bottom:16px;">
@@ -928,7 +1082,7 @@
         </div>
 
         <div class="deck-cards-row">
-          ${deck.cards.map(ce => renderArtCardHtml(ce, { borrowedIds: deck.borrowedIds, allowMarkMissing: true })).join('')}
+          ${deck.cards.map(ce => renderArtCardHtml(ce, { borrowedIds: deck.borrowedIds, chosenBranches: deck.chosenBranches, allowMarkMissing: true })).join('')}
         </div>
 
         <div class="insight-grid">
@@ -942,7 +1096,8 @@
                 const src = deck.skillSources.get(sk.name);
                 const multStr = src && src.hintCount >= 2 ? ` ×${src.hintCount}` : '';
                 const goldStr = src && src.evtGold ? ' ★' : '';
-                return `<span class="cov-pill cov-hit">${esc(sk.name)}${multStr}${goldStr}</span>`;
+                const dlTip = isPhys ? ` (+${sk.dl.toFixed(2)}馬身)` : ` (${sk.score}分)`;
+                return `<span class="cov-pill cov-hit" title="${esc(sk.name)}${dlTip}">${esc(sk.name)}${multStr}${goldStr}</span>`;
               }).join('')}
             </div>
           </div>
@@ -963,9 +1118,169 @@
     `;
   }
 
+  function renderLineageStage(container, treeRes, skillEval) {
+    const coreTotal = skillEval.coreTargets.length;
+    const isPhys = treeRes.isPhys;
+    const charaOptsHtml = (selected) =>
+      `<option value="">不排除</option>` +
+      db.allCharacterNames.map(n => `<option value="${esc(n)}" ${n === selected ? 'selected' : ''}>${esc(n)}</option>`).join('');
+
+    const activeIdx = Math.max(0, Math.min(5, state.lineageActiveNode));
+    const activeNode = treeRes.nodes[activeIdx];
+    const renderNodeCard = (n) => {
+      const node = treeRes.nodes[n];
+      const act = n === activeIdx;
+      const gpCnt = (state.lineageGpSkills[n] || []).length;
+      const statusBadge = state.lineageWorkflow === 'parents_only' && n >= 2
+        ? `<span class="badge ${gpCnt ? 'badge-emerald' : 'badge-muted'} tabular">${gpCnt ? `已勾 ${gpCnt} 技` : '點此勾已刷白技'}</span>`
+        : (node.deck ? `<span class="badge badge-cyan tabular">核心 ${node.deck.hitCores.length}/${coreTotal}</span>` : `<span class="badge badge-muted">無解</span>`);
+      return `
+        <div class="lineage-node ${act ? 'active' : ''}" data-lineage-node="${n}">
+          <div class="lineage-node-top">
+            <span class="${n < 2 ? 'lineage-role-parent' : 'lineage-role-gp'}">${esc(node.role)}</span>
+            ${statusBadge}
+          </div>
+          <select class="select lineage-chara-sel" data-chara-node="${n}" style="width:100%; min-height:30px; font-size:12px;">
+            ${charaOptsHtml(state.lineageCharas[n])}
+          </select>
+        </div>
+      `;
+    };
+
+    const shownP = state.lineageShowAllP ? treeRes.coreInheritances : treeRes.coreInheritances.slice(0, 6);
+    const jBadge = isPhys
+      ? `本體最終期望 ＋${treeRes.totalAceJ.toFixed(2)} 馬身`
+      : `本體最終期望價值 ${treeRes.totalAceJ.toFixed(1)}`;
+
+    let html = `
+      <div class="lineage-panel">
+        <div class="lineage-head">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <div id="lineageWorkflowSeg" class="seg">
+              <button type="button" class="seg-btn ${state.lineageWorkflow === 'parents_only' ? 'active-emerald' : ''}" data-wf="parents_only" title="勾選 4 隻祖輩已經刷到的核心白因子，精準推算左右父母最佳補洞＆雙疊配卡">祖輩已刷完 → 最佳化父母</button>
+              <button type="button" class="seg-btn ${state.lineageWorkflow === 'fresh' ? 'active-emerald' : ''}" data-wf="fresh" title="一次聯合規劃 4 祖輩＋2 父母全部 6 套種馬配卡">從零六祖先聯合規劃</button>
+            </div>
+            <span class="badge badge-emerald tabular">${jBadge}</span>
+            <span class="badge badge-muted tabular" title="以個別相性（親代 ${state.parentAff}／祖輩 ${state.gpAff}）及兩次繼承事件條件化估算">核心平均繼承率 ${treeRes.avgCorePAce}%（估計）</span>
+          </div>
+        </div>
+
+        <div class="lineage-tree-grid">
+          <div class="lineage-row-gp">${[2, 3, 4, 5].map(renderNodeCard).join('')}</div>
+          <div class="lineage-row-parents">${[0, 1].map(renderNodeCard).join('')}</div>
+        </div>
+
+        <div class="insight-box" style="padding:12px 14px;">
+          <div class="insight-title" style="margin-bottom:8px;">
+            <span class="text-emerald">本體最終繼承率 P_ace（兩次繼承事件估計值｜滑鼠移上可看 6 祖先貢獻）</span>
+            ${treeRes.coreInheritances.length > 6 ? `<button type="button" id="toggleAllPAceBtn" class="btn btn-xs btn-ghost">${state.lineageShowAllP ? '收合' : `展開全部 ${treeRes.coreInheritances.length} 項`}</button>` : ''}
+          </div>
+          <div class="chip-wrap">
+            ${shownP.map(item => {
+              const tip = `左親${item.nodeQs[0]}% / 右親${item.nodeQs[1]}% / 祖輩[${item.nodeQs.slice(2).join('%,')}%]`;
+              const cls = item.pAcePct >= 15 ? 'cov-hit' : item.pAcePct > 0 ? 'cov-pin' : 'cov-miss';
+              return `<span class="cov-pill ${cls}" style="cursor:default;" title="${esc(tip)}">${esc(item.skill.name)} <strong class="tabular">${item.pAcePct.toFixed(1)}%</strong></span>`;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+
+    // Focus area: either Grandparent owned-skill checklist (in parents_only mode when clicking a GP) OR full-art 6-card deck!
+    if (state.lineageWorkflow === 'parents_only' && activeIdx >= 2) {
+      const checkedSet = new Set(state.lineageGpSkills[activeIdx] || []);
+      html += `
+        <div class="deck-stage">
+          <div class="deck-stage-head">
+            <div>
+              <strong style="font-size:15.5px;">勾選「${esc(activeNode.role)}：${esc(activeNode.charaName || '未指定')}」已刷出的白因子</strong>
+              <div style="font-size:12px; color:var(--text-2); margin-top:2px;">勾選後立即重算「左親代 / 右親代」的最佳補洞與雙疊配卡（點上方左親代或右親代可切換檢視配卡）。</div>
+            </div>
+            <button type="button" id="clearGpSkillsBtn" class="btn btn-xs btn-ghost">清空本祖輩</button>
+          </div>
+          <div class="gp-skill-grid">
+            ${skillEval.coreTargets.map(sk => {
+              const chk = checkedSet.has(sk.name);
+              const valTag = isPhys ? `+${sk.dl.toFixed(2)}` : `${sk.score}`;
+              return `<button type="button" class="gp-skill-toggle ${chk ? 'checked' : ''}" data-gp-skill="${esc(sk.name)}">
+                <span>${chk ? '✓ ' : ''}${esc(sk.name)}</span>
+                <span class="tabular" style="font-size:11px; opacity:0.8;">${valTag}</span>
+              </button>`;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    } else if (activeNode.deck) {
+      const title = `${activeNode.role}（${activeNode.charaName || '不排除'}）最佳推薦配卡`;
+      html += renderSingleDeckStage(activeNode.deck, title, coreTotal);
+    } else {
+      html += `<div class="deck-stage" style="text-align:center; padding:36px; color:var(--text-2);">${esc(activeNode.warning || '此節點目前可用卡片不足。')}</div>`;
+    }
+
+    container.innerHTML = html;
+
+    // Bind Lineage Interactions
+    container.querySelectorAll('#lineageWorkflowSeg .seg-btn').forEach(b => {
+      b.addEventListener('click', () => {
+        state.lineageWorkflow = b.dataset.wf;
+        if (state.lineageWorkflow === 'parents_only' && state.lineageActiveNode >= 2) state.lineageActiveNode = 0;
+        saveStoredLineage();
+        if (latestCalc) latestCalc.treeRes = null;
+        ensureTreeCalc();
+        renderAll();
+      });
+    });
+    container.querySelectorAll('[data-lineage-node]').forEach(el => {
+      el.addEventListener('click', (ev) => {
+        if (ev.target.tagName === 'SELECT' || ev.target.tagName === 'OPTION') return;
+        state.lineageActiveNode = Number(el.dataset.lineageNode);
+        renderDecksStage();
+      });
+    });
+    container.querySelectorAll('.lineage-chara-sel').forEach(sel => {
+      sel.addEventListener('click', (ev) => ev.stopPropagation());
+      sel.addEventListener('change', () => {
+        const idx = Number(sel.dataset.charaNode);
+        state.lineageCharas[idx] = sel.value;
+        saveStoredLineage();
+        if (latestCalc) latestCalc.treeRes = null;
+        ensureTreeCalc();
+        renderAll();
+      });
+    });
+    container.querySelectorAll('[data-gp-skill]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sk = btn.dataset.gpSkill;
+        const arr = state.lineageGpSkills[activeIdx] || [];
+        state.lineageGpSkills[activeIdx] = arr.includes(sk) ? arr.filter(x => x !== sk) : [...arr, sk];
+        saveStoredLineage();
+        if (latestCalc) latestCalc.treeRes = null;
+        ensureTreeCalc();
+        renderAll();
+      });
+    });
+    const clearGpBtn = document.getElementById('clearGpSkillsBtn');
+    if (clearGpBtn) {
+      clearGpBtn.addEventListener('click', () => {
+        state.lineageGpSkills[activeIdx] = [];
+        saveStoredLineage();
+        if (latestCalc) latestCalc.treeRes = null;
+        ensureTreeCalc();
+        renderAll();
+      });
+    }
+    const togglePBtn = document.getElementById('toggleAllPAceBtn');
+    if (togglePBtn) {
+      togglePBtn.addEventListener('click', () => {
+        state.lineageShowAllP = !state.lineageShowAllP;
+        renderDecksStage();
+      });
+    }
+  }
+
   function renderDecksStage() {
     const container = document.getElementById('decksStageContainer');
-    const { skillEval, singleRes, dualRes } = latestCalc;
+    const { skillEval, singleRes, treeRes } = latestCalc;
     const coreTotal = skillEval.coreTargets.length;
 
     if (state.activeDeckRank !== 'dual') {
@@ -986,40 +1301,13 @@
       html += renderSingleDeckStage(deck, actualIdx === 0 ? '最佳推薦配卡 #1（點擊任意卡面看完整技能）' : `多樣化備選配卡 #${actualIdx + 1}（與前案至少更換 2 張）`, coreTotal);
       container.innerHTML = html;
     } else {
-      if (!dualRes || !dualRes.deckA) {
-        container.innerHTML = `<div class="deck-stage" style="text-align:center; padding:48px; color:var(--text-2);">${esc((dualRes && dualRes.warning) || '可用卡片不足，無法產生雙套互補配卡。')}</div>`;
+      ensureTreeCalc();
+      const tr = latestCalc.treeRes;
+      if (!tr) {
+        container.innerHTML = `<div class="deck-stage" style="text-align:center; padding:48px; color:var(--text-2);">可用卡片不足，無法產生三代族譜配卡。</div>`;
         return;
       }
-      const overlapList = dualRes.overlapCores || [];
-      const onlyAList = dualRes.onlyACores || [];
-      const onlyBList = dualRes.onlyBCores || [];
-      const missList = dualRes.unionMissCores || [];
-      let html = '';
-      if (dualRes.warning) {
-        html += `<div style="margin-bottom:12px; padding:10px 14px; border-radius:10px; background:var(--amber-soft); color:#fcd34d; font-size:12.5px;">${esc(dualRes.warning)}</div>`;
-      }
-      html += `
-        <div class="insight-box" style="margin-bottom:16px; background:var(--bg-surface);">
-          <div class="insight-title">
-            <span style="font-size:14px;">左右家系交替互補合體總覽</span>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              ${dualRes.unionExpectedValue ? `<span class="badge badge-emerald tabular">聯集期望值 ${dualRes.unionExpectedValue.toFixed(1)}（核心期望 ${dualRes.unionCoreExpected.toFixed(2)} 顆）</span>` : ''}
-              <span class="badge badge-cyan tabular">聯集核心 ${dualRes.unionCoreHitCount} / ${dualRes.totalCoreCount}</span>
-              <span class="badge badge-muted tabular">共 ${dualRes.unionCoveredCount} 種有效白技</span>
-            </div>
-          </div>
-          <div style="display:flex; flex-direction:column; gap:8px; font-size:12.5px;">
-            <div><strong class="text-amber">雙邊疊加(高繼承)：</strong><span style="color:var(--text-1);">${esc(overlapList.map(s => s.name).join('、') || '無')}</span></div>
-            <div><strong class="text-emerald">左右各自補強：</strong><span style="color:var(--text-2);">左 A 獨有（${esc(onlyAList.map(s => s.name).join('、') || '無')}）｜ 右 B 獨有（${esc(onlyBList.map(s => s.name).join('、') || '無')}）</span></div>
-            ${missList.length ? `<div class="chip-wrap" style="margin-top:2px;"><strong class="text-rose">皆未涵蓋：</strong>${missList.map(s => `<button type="button" class="cov-pill cov-miss pin-trigger-btn" data-pin="${esc(s.name)}">＋ 釘選 ${esc(s.name)}</button>`).join('')}</div>` : ''}
-          </div>
-        </div>
-      `;
-      html += renderSingleDeckStage(dualRes.deckA, `左家系 A（避開：${state.dualLeft || '無'}）`, dualRes.totalCoreCount);
-      if (dualRes.deckB) {
-        html += renderSingleDeckStage(dualRes.deckB, `右家系 B 互補套（避開：${state.dualRight || '無'}）`, dualRes.totalCoreCount);
-      }
-      container.innerHTML = html;
+      renderLineageStage(container, tr, skillEval);
     }
 
     bindCardInspectClicks(container);
@@ -1074,6 +1362,7 @@
       const c = ce.card;
       const owned = ownedCardIds.has(c.id);
       const isMissing = missingCardIds.has(c.id);
+      const lb = getCardLb(c.id);
       const typeIcon = TYPE_ICON_URL[c.type] || '';
       return `
         <div class="wall-card ${owned ? 'owned' : ''}" data-card-id="${esc(c.id)}" role="checkbox" aria-checked="${owned}" tabindex="0" title="${esc(c.fullName)}｜本場 ${ce.totalScore} 分">
@@ -1082,6 +1371,7 @@
             <div class="wall-check" aria-hidden="true">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
             </div>
+            ${owned ? `<button type="button" class="lb-badge-btn ${lb < 4 ? 'lb-low' : ''}" data-cycle-lb="${esc(c.id)}" title="點擊切換這張卡的實際突破數（0破～滿破，即時影響靈感與SP計算）">${LB_LABELS[lb]}</button>` : ''}
             ${isMissing && !owned ? `<span class="ribbon-missing">無此卡</span>` : ''}
             ${typeIcon ? `<div class="art-type-icon"><img referrerpolicy="no-referrer" src="${typeIcon}" alt="${esc(c.type)}" /></div>` : ''}
             <div class="wall-footer">
@@ -1095,6 +1385,16 @@
         </div>
       `;
     }).join('');
+
+    wall.querySelectorAll('[data-cycle-lb]').forEach(btn => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = btn.dataset.cycleLb;
+        const nextLb = (getCardLb(id) + 4) % 5; // 4 -> 3 -> 2 -> 1 -> 0 -> 4
+        setCardLb(id, nextLb);
+        recalculate();
+      });
+    });
 
     wall.querySelectorAll('.wall-card').forEach(el => {
       const toggle = () => {
@@ -1169,13 +1469,15 @@
     const { current, draftIssues, dilutionWarnings, swapSuggestions, objectiveMode } = diag;
     const coreTotal = latestCalc.skillEval.coreTargets.length;
     const isExp = objectiveMode === 'expected' && current.expectedValue !== null;
+    const isPhys = state.valuationMode === 'physics';
+    const curExpLabel = isPhys ? `期望 ＋${current.expectedValue.toFixed(2)} 馬身` : `期望值 ${current.expectedValue.toFixed(1)}`;
 
     reportEl.innerHTML = `
       <div class="deck-stage">
         <div class="deck-stage-head">
           <strong style="font-size:15px;">體檢診斷與換卡建議</strong>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            ${isExp ? `<span class="badge badge-emerald tabular">期望值 ${current.expectedValue.toFixed(1)} · ${current.expectedSparks.toFixed(1)} 顆白因子</span>` : ''}
+            ${isExp ? `<span class="badge badge-emerald tabular">${curExpLabel} · ${current.expectedSparks.toFixed(1)} 顆白因子</span>` : ''}
             <span class="badge badge-cyan tabular">核心 ${current.hitCores.length} / ${coreTotal}</span>
             <span class="badge badge-muted tabular">廣度分 ${current.total} · ${current.coveredSkillCount} 種白技</span>
           </div>
@@ -1221,7 +1523,7 @@
                 </div>
                 <div>
                   <div style="font-size:13.5px; font-weight:700; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                    <span class="badge badge-emerald tabular">${isExp ? `+${sw.delta.toFixed(2)} 期望 (${sw.deltaPct > 0 ? '+' : ''}${sw.deltaPct}%)` : `+${sw.delta} 分`}</span>
+                    <span class="badge badge-emerald tabular">${isExp ? `+${sw.delta.toFixed(2)} ${isPhys ? '馬身' : '期望'} (${sw.deltaPct > 0 ? '+' : ''}${sw.deltaPct}%)` : `+${sw.delta} 分`}</span>
                     ${sw.isBorrowed ? `<span class="badge badge-amber">好友租借</span>` : ''}
                     <span>卡槽#${sw.slotIndex + 1} ${esc(sw.from.card.name)} → <span class="text-emerald">${esc(sw.to.card.name)} [${esc(sw.to.card.title)}]</span></span>
                   </div>
@@ -1278,18 +1580,20 @@
       state.selectedSkillName = list[0].name;
     }
 
+    const isPhys = state.valuationMode === 'physics';
     listEl.innerHTML = list.map(sk => {
       const sel = sk.name === state.selectedSkillName;
+      const rightLabel = isPhys && !sk.isTrap ? `+${sk.dl.toFixed(2)}` : sk.score.toFixed(1);
       return `
         <button type="button" class="skill-item ${sel ? 'selected' : ''}" data-sk="${esc(sk.name)}">
           <div style="display:flex; align-items:center; gap:9px; min-width:0;">
             <span class="tier-tag tier-${esc(sk.tier)}">${sk.tier === 'INNATE' ? '自帶' : sk.tier === 'TRAP' ? '避坑' : sk.tier}</span>
             <div style="min-width:0;">
               <div style="font-weight:700; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(sk.name)}</div>
-              <div style="font-size:11px; color:var(--text-3);">${esc(sk.category)} · ${sk.sp} SP</div>
+              <div style="font-size:11px; color:var(--text-3);">${esc(sk.category)} · ${sk.sp} SP${isPhys && !sk.isTrap ? ` · ${sk.dlPer100Sp.toFixed(2)}馬身/100SP` : ''}</div>
             </div>
           </div>
-          <strong class="tabular" style="font-size:13.5px; color:${sk.tier === 'T0' ? '#34d399' : 'var(--text-2)'};">${sk.score.toFixed(1)}</strong>
+          <strong class="tabular" style="font-size:13.5px; color:${sk.tier === 'T0' ? '#34d399' : 'var(--text-2)'};" title="${isPhys ? '1D 運動學期望馬身增益' : '經典評分'}">${rightLabel}</strong>
         </button>
       `;
     }).join('');
@@ -1330,7 +1634,7 @@
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             <span class="tier-tag tier-${esc(sk.tier)}">${sk.tier === 'INNATE' ? '本體自帶' : sk.tier === 'TRAP' ? '賽道陷阱' : sk.tier}</span>
             <strong style="font-size:18px;">${esc(sk.name)}</strong>
-            <span class="badge badge-muted tabular">${sk.score.toFixed(1)} 分 · ${sk.sp} SP</span>
+            ${sk.isTrap ? `<span class="badge badge-muted tabular">${sk.sp} SP</span>` : `<span class="badge badge-emerald tabular">＋${sk.dl.toFixed(2)} 馬身</span><span class="badge badge-muted tabular">${sk.score.toFixed(1)} 分 · ${sk.sp} SP</span>`}
           </div>
           <div style="font-size:13px; color:var(--text-2); margin-top:6px;">${esc(sk.desc)}</div>
           <div class="chip-wrap" style="margin-top:8px;">
@@ -1414,6 +1718,10 @@
     const isMissing = missingCardIds.has(c.id);
     const typeIcon = TYPE_ICON_URL[c.type] || '';
 
+    const lb = getCardLb(c.id);
+    const baseLv = ({ SSR: 30, SR: 25, R: 20 }[c.rarity] || 30) + 5 * lb;
+    const goldBranches = E.getCardGoldBranches(c);
+
     document.getElementById('detailCardTitle').textContent = `${c.name} [${c.title}]`;
     const body = document.getElementById('cardDetailBody');
     body.innerHTML = `
@@ -1427,6 +1735,14 @@
           <button id="detailToggleBoxBtn" type="button" class="btn ${owned ? 'btn-secondary' : 'btn-primary'}" style="width:100%; margin-top:10px;">
             ${owned ? '✓ 已在我的卡庫（點擊移出）' : '＋ 加入我的卡庫'}
           </button>
+          ${owned ? `
+            <div style="margin-top:8px;">
+              <div style="font-size:11px; color:var(--text-3); margin-bottom:4px;">我的突破等級（目前 Lv${baseLv}）</div>
+              <div id="detailLbSeg" class="seg" style="width:100%; justify-content:space-between;">
+                ${[0, 1, 2, 3, 4].map(n => `<button type="button" class="seg-btn ${n === lb ? 'active-emerald' : ''}" style="flex:1; padding:0 4px; font-size:11px;" data-set-lb="${n}">${LB_LABELS[n]}</button>`).join('')}
+              </div>
+            </div>
+          ` : ''}
           <button id="detailToggleMissingBtn" type="button" class="btn ${isMissing ? 'btn-secondary' : 'btn-danger-ghost'} btn-sm" style="width:100%; margin-top:6px;">
             ${isMissing ? '復原此卡回推薦池' : '✕ 我無此卡（換一張並記錄）'}
           </button>
@@ -1434,11 +1750,16 @@
 
         <div style="display:flex; flex-direction:column; gap:12px;">
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <span class="badge badge-emerald tabular">本場公式評分 ${ce.totalScore}</span>
+            <span class="badge badge-emerald tabular">單卡期望 ${ce.expectedScore.toFixed(2)}</span>
             <span class="badge badge-muted tabular">提示命中 ${ce.hitCount}/${ce.poolSize} (${Math.round(ce.hitRatio * 100)}%)</span>
             <span class="badge badge-muted tabular">靈感 Lv+${c.stats.hintLv} / 率+${c.stats.hintRate}%</span>
             <span class="badge badge-muted tabular">賽+${c.stats.raceBonus}% / SP+${c.stats.skillPtBonus}</span>
           </div>
+          ${goldBranches ? `
+            <div style="font-size:12px; color:#fde68a; background:rgba(245,158,11,0.08); border:1px solid rgba(245,158,11,0.25); padding:7px 10px; border-radius:8px;">
+              <strong>金技事件分支：</strong>${esc(goldBranches.map(g => g.join('＋')).join(' ／ '))}
+            </div>
+          ` : ''}
 
           <div>
             <div style="font-size:12px; font-weight:700; color:var(--emerald); margin-bottom:6px;">本場有效提示技能（${ce.goodHints.length}）</div>
@@ -1468,6 +1789,13 @@
       </div>
     `;
 
+    document.querySelectorAll('#detailLbSeg [data-set-lb]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        setCardLb(c.id, Number(btn.dataset.setLb));
+        recalculate();
+        openCardDetailModal(c.id);
+      });
+    });
     document.getElementById('detailToggleBoxBtn').addEventListener('click', () => {
       if (ownedCardIds.has(c.id)) ownedCardIds.delete(c.id);
       else { ownedCardIds.add(c.id); missingCardIds.delete(c.id); saveStoredMissing(); }
@@ -1635,7 +1963,7 @@
 
   function copyStreamSummary() {
     if (!latestCalc) return;
-    const { skillEval, singleRes, dualRes } = latestCalc;
+    const { skillEval, singleRes, treeRes } = latestCalc;
     const t = state.track;
     const trackName = (E.TRACKS.find(x => x.id === t.trackId) || {}).name || '';
     const gName = t.groundType === 1 ? '草地' : '沙地';
@@ -1644,30 +1972,38 @@
     const wName = { 1: '晴', 2: '陰', 3: '雨', 4: '雪' }[t.weather];
     const cName = { 1: '良', 2: '稍重', 3: '重', 4: '不良' }[t.groundCond];
     const styleName = { 1: '領頭', 2: '前列', 3: '居中', 4: '後追' }[state.style];
-    const modeLabel = state.objectiveMode === 'expected' ? 'v2 白因子期望值模型' : 'v2 全卡池 Exact B&B 精確覆蓋';
+    const scenObj = E.SCENARIO_PRESETS[state.scenarioKey] || E.SCENARIO_PRESETS.island;
+    const isPhys = state.valuationMode === 'physics';
+    const modeLabel = `${scenObj.shortLabel}${state.customSpBudget ? `(${state.customSpBudget}SP)` : ''}｜${isPhys ? 'v3馬身物理' : '經典評分'}｜${state.objectiveMode === 'expected' ? 'Exact Dual B&B' : 'Exact 廣度'}`;
 
-    const t0List = skillEval.coreTargets.slice(0, 12).map(s => `${s.name}(${s.score})`).join('、');
+    const t0List = skillEval.coreTargets.slice(0, 10).map(s => isPhys ? `${s.name}(+${s.dl.toFixed(2)}馬身)` : `${s.name}(${s.score})`).join('、');
     const trapStr = skillEval.trapList.slice(0, 5).map(s => s.name).join('、');
-    const fmt = (d) => d.cards.map(ce => `${ce.card.type.slice(0, 1)}${ce.card.name}[${ce.card.title.slice(0, 4)}]${d.borrowedIds.includes(ce.card.id) ? '(租借)' : ''}`).join(' + ');
+    const fmt = (d) => d.cards.map(ce => {
+      const br = d.chosenBranches && d.chosenBranches[ce.card.id];
+      const brStr = br ? `<選:${br.join('+')}>` : '';
+      return `${ce.card.type.slice(0, 1)}${ce.card.name}[${ce.card.title.slice(0, 4)}]${brStr}${d.borrowedIds.includes(ce.card.id) ? '(租借)' : ''}`;
+    }).join(' + ');
 
     const lines = [
       `【${trackName} ${gName}${t.distance}m ${rName}/${sName}/${wName}/${cName}｜${styleName} 種馬配卡速覽】`,
-      `※ 算法：${modeLabel}｜${state.useBox ? `我的卡庫（${ownedCardIds.size}張）${state.allowBorrow ? '＋1租借格' : ''}` : `台服全卡池（至 ${db.latestTwDate}）`}`,
+      `※ 引擎：${modeLabel}｜${state.useBox ? `我的卡庫（${ownedCardIds.size}張）${state.allowBorrow ? '＋1租借格' : ''}` : `台服全卡池（至 ${db.latestTwDate}）`}`,
       ``,
       `■ 核心白因子：${t0List}`,
       trapStr ? `■ 本場避坑技：${trapStr}` : '',
       ``,
     ];
 
-    if (state.activeDeckRank === 'dual' && dualRes && dualRes.deckA && dualRes.deckB) {
-      lines.push(`■ 族譜雙家系互補（聯集核心 ${dualRes.unionCoreHitCount}/${dualRes.totalCoreCount}｜聯集期望 ${dualRes.unionExpectedValue.toFixed(1)}）：`);
-      lines.push(`  左 A（避${state.dualLeft || '無'}）：${fmt(dualRes.deckA)}`);
-      lines.push(`  右 B（避${state.dualRight || '無'}）：${fmt(dualRes.deckB)}`);
+    if (state.activeDeckRank === 'dual' && treeRes && treeRes.deckA && treeRes.deckB) {
+      const jStr = isPhys ? `+${treeRes.totalAceJ.toFixed(2)}馬身` : `${treeRes.totalAceJ.toFixed(1)}`;
+      lines.push(`■ 三代族譜規劃（${treeRes.workflow === 'parents_only' ? '祖輩已刷完→最佳化父母' : '六祖先聯合'}｜本體期望 ${jStr}｜平均繼承 ${treeRes.avgCorePAce}%）：`);
+      lines.push(`  左親代（${state.lineageCharas[0] || '無'}）：${fmt(treeRes.deckA)}`);
+      lines.push(`  右親代（${state.lineageCharas[1] || '無'}）：${fmt(treeRes.deckB)}`);
     } else {
       const top1 = singleRes.decks[0];
       const top2 = singleRes.decks[1];
-      if (top1) lines.push(`■ 最佳配卡 #1（核心 ${top1.hitCores.length}/${skillEval.coreTargets.length}${top1.expectedValue != null ? `｜期望 ${top1.expectedValue.toFixed(1)}` : ''}）：\n  ${fmt(top1)}`);
-      if (top2) lines.push(`■ 多樣備選 #2（核心 ${top2.hitCores.length}/${skillEval.coreTargets.length}${top2.expectedValue != null ? `｜期望 ${top2.expectedValue.toFixed(1)}` : ''}）：\n  ${fmt(top2)}`);
+      const valTag = (d) => d.expectedValue != null ? (isPhys ? `｜期望+${d.expectedValue.toFixed(2)}馬身` : `｜期望${d.expectedValue.toFixed(1)}`) : '';
+      if (top1) lines.push(`■ 最佳配卡 #1（核心 ${top1.hitCores.length}/${skillEval.coreTargets.length}${valTag(top1)}）：\n  ${fmt(top1)}`);
+      if (top2) lines.push(`■ 多樣備選 #2（核心 ${top2.hitCores.length}/${skillEval.coreTargets.length}${valTag(top2)}）：\n  ${fmt(top2)}`);
     }
 
     navigator.clipboard.writeText(lines.filter(Boolean).join('\n')).then(

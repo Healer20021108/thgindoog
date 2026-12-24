@@ -41,6 +41,7 @@ def main():
 
     cards = []
     for c in cards_raw:
+        ulv = (c.get('固有加成(解鎖等級)') or '').strip()
         cards.append({
             'id': c.get('support_id', '').strip(),
             'name': c.get('繁中名稱', '').strip(),
@@ -49,6 +50,7 @@ def main():
             'type': c.get('類型', '').strip(),
             'obtain': c.get('取得方式', '').strip(),
             'twDate': c.get('台服上線日', '').strip(),
+            'uniqueUnlockLv': int(ulv) if ulv.isdigit() else 0,
             'uniqueDesc': c.get('固有加成內容', '').strip(),
             'effects': c.get('支援效果(各等級)', '').strip(),
             'hints': [x.strip() for x in (c.get('提示技能') or '').split('、') if x.strip()],
