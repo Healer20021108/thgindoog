@@ -1793,7 +1793,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
     max-height: 56dvh;
   }
 
-  /* Toast positioned cleanly above Mobile Bottom Tab Bar */
+  /* Toast positioned cleanly above Mobile Bottom Tab Bar (and at top when a Bottom Sheet modal is open!) */
   .toast {
     left: 12px;
     right: 12px;
@@ -1801,6 +1801,10 @@ button:focus-visible, input:focus-visible, select:focus-visible {
     text-align: center;
     padding: 11px 14px;
     border-radius: 12px;
+  }
+  body.modal-open .toast {
+    top: calc(12px + env(safe-area-inset-top));
+    bottom: auto;
   }
 
   /* Interactive Tour Mobile Sizing */
@@ -1991,6 +1995,24 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .scan-alt-pill:hover { border-color: var(--cyan); color: var(--text-1); }
 .scan-alt-pill img { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
 
+.scan-progress { padding: 10px 12px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg-input); }
+.scan-progress-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 700; }
+.scan-progress-track { height: 6px; margin-top: 8px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.scan-progress-bar { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: var(--emerald); transition: transform 0.18s linear; }
+
+.scan-filter-pills { display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.scan-pill {
+  flex: 0 0 auto; min-height: 36px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+  background: var(--bg-input); color: var(--text-2); border: 1px solid var(--border); cursor: pointer;
+}
+.scan-pill.active { color: var(--text-1); border-color: var(--emerald); background: rgba(16, 185, 129, 0.16); }
+.scan-pill.warn { color: #fcd34d; border-color: rgba(245, 158, 11, 0.45); }
+.scan-lbfix { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: #fcd34d; }
+.scan-lbfix.hidden { display: none; }
+.scan-lb-btn.lb-unknown { background: transparent; color: #fcd34d; border: 1px dashed rgba(245, 158, 11, 0.75); }
+.scan-item { content-visibility: auto; contain-intrinsic-size: auto 66px; }
+.scan-item.is-skipped { opacity: 0.45; }
+
 .scan-footer-bar {
   position: sticky;
   bottom: -24px;
@@ -2012,9 +2034,16 @@ button:focus-visible, input:focus-visible, select:focus-visible {
     font-size: 13.5px;
   }
   .scan-cards-list {
-    grid-template-columns: 1fr;
-    max-height: 42dvh;
+    grid-template-columns: minmax(0, 1fr);
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+    scroll-margin-top: 56px;
   }
+  .scan-preview-card { width: 84px; }
+  .scan-preview-card img { height: 62px; }
+  .scan-preview-meta { flex-direction: column; align-items: center; padding: 4px; font-size: 10.5px; }
+  .scan-filter-pills { position: sticky; top: -14px; z-index: 5; padding: 8px 0; background: var(--bg-surface); }
   .scan-options-bar {
     flex-direction: column;
     align-items: stretch;
@@ -2025,6 +2054,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
     grid-template-columns: 1fr 1fr;
   }
   #scanImportModeSeg .seg-btn { height: 34px; font-size: 12px; }
+  .scan-lb-btn { min-width: 52px; min-height: 40px; }
   .scan-footer-bar {
     flex-direction: column;
     align-items: stretch;

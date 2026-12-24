@@ -1,8 +1,4 @@
-/**
- * UmaSpark 0-Token Offline Visual Support Card Scanner
- * Pure browser Canvas + precomputed 12x12 inner-portrait RGB & Sobel-gradient fingerprints.
- * Zero AI tokens, zero server uploads, runs locally on mobile & desktop (~25-60ms per screenshot).
- */
+/** UmaSpark offline scanner prototype. Uses existing v1 12x12 RGB fingerprints. */
 (function (global) {
   'use strict';
 
@@ -12,9 +8,7 @@
   let preparedDb = null;
   let loadPromise = null;
 
-  // =========================================================================
   // 1. Lazy Load & Decode Precomputed Fingerprints (card_fingerprints.js)
-  // =========================================================================
   function decodeBase64ToBytes(b64) {
     if (typeof Buffer !== 'undefined' && typeof atob === 'undefined') {
       return new Uint8Array(Buffer.from(b64, 'base64'));
@@ -25,85 +19,51 @@
     return out;
   }
 
-  function computeDescriptorsFrom12(rgb12, outRgb, outGrad) {
-    // rgb12: length 432 (12 * 12 * 3)
-    const D = 432;
-    let sum = 0;
-    for (let i = 0; i < D; i++) sum += rgb12[i];
-    const mean = sum / D;
-    let sq = 0;
-    for (let i = 0; i < D; i++) {
-      const v = rgb12[i] - mean;
-      outRgb[i] = v;
-      sq += v * v;
-    }
-    const invNorm = 1 / (Math.sqrt(sq) + 1e-6);
-    for (let i = 0; i < D; i++) outRgb[i] *= invNorm;
-
-    // 12x12 luminance -> 10x10 dx, dy gradients (200 floats)
-    const gray = new Float32Array(144);
-    for (let p = 0; p < 144; p++) {
-      const o = p * 3;
-      gray[p] = 0.299 * rgb12[o] + 0.587 * rgb12[o + 1] + 0.114 * rgb12[o + 2];
-    }
-    let gSum = 0;
-    let ptr = 0;
-    for (let y = 1; y <= 10; y++) {
-      const row = y * 12;
-      for (let x = 1; x <= 10; x++) {
-        const dx = gray[row + x + 1] - gray[row + x - 1];
-        outGrad[ptr++] = dx;
-        gSum += dx;
+  // V1 stores only RGB. Normalise the RGB and central differences independently,
+  // with the same spatial mask on the query and the gallery. A dot product
+  // then gives the weighted cosine on exactly the pixels visible in both.
+  function makeMask(lo,hi) {
+    const rgb=[],grad=[];
+    function valid(x,y) {return y>=lo&&y<hi&&(y>0||(x>=4&&x<=8));}
+    for(let y=lo;y<hi;y++)for(let x=0;x<12;x++){
+      const i=y*12+x;
+      if(valid(x,y))rgb.push(3*i,3*i+1,3*i+2);
+      if(x>0&&x<11&&y>lo&&y+1<hi){
+        if(valid(x-1,y)&&valid(x+1,y))grad.push(i-1,i+1);
+        if(valid(x,y-1)&&valid(x,y+1))grad.push(i-12,i+12);
       }
     }
-    for (let y = 1; y <= 10; y++) {
-      const rowUp = (y - 1) * 12;
-      const rowDn = (y + 1) * 12;
-      for (let x = 1; x <= 10; x++) {
-        const dy = gray[rowDn + x] - gray[rowUp + x];
-        outGrad[ptr++] = dy;
-        gSum += dy;
-      }
-    }
-    const gMean = gSum / 200;
-    let gSq = 0;
-    for (let i = 0; i < 200; i++) {
-      const v = outGrad[i] - gMean;
-      outGrad[i] = v;
-      gSq += v * v;
-    }
-    const gInv = 1 / (Math.sqrt(gSq) + 1e-6);
-    for (let i = 0; i < 200; i++) outGrad[i] *= gInv;
+    return {rgb,grad,D:rgb.length+grad.length/2,lo,hi};
   }
-
+  const full=makeMask(0,12),lower=makeMask(5,12),upper=makeMask(0,9);
+  function normalise(a,start,end,weight){
+    let sum=0,sq=0;
+    for(let i=start;i<end;i++)sum+=a[i];
+    const mean=sum/(end-start);
+    for(let i=start;i<end;i++){const z=a[i]-mean;a[i]=z;sq+=z*z;}
+    const scale=Math.sqrt(weight/(sq+1e-8));
+    for(let i=start;i<end;i++)a[i]*=scale;
+  }
+  function describe(rgb,mask,out,offset,lum){
+    let j=offset;
+    for(let i=0;i<mask.rgb.length;i++)out[j++]=rgb[mask.rgb[i]];
+    normalise(out,offset,j,.68);
+    for(let i=0;i<144;i++)lum[i]=.299*rgb[i*3]+.587*rgb[i*3+1]+.114*rgb[i*3+2];
+    const k=j;
+    for(let i=0;i<mask.grad.length;i+=2)out[j++]=lum[mask.grad[i]]-lum[mask.grad[i+1]];
+    normalise(out,k,j,.32);
+  }
   function prepareDatabase(raw) {
-    if (!raw || !raw.ids || !raw.rgbB64) {
-      throw new Error('無效的支援卡指紋資料庫');
+    if(!raw||!raw.ids||!raw.rgbB64||raw.grid!==12||raw.ids.length<3)throw Error('無效的支援卡指紋資料庫');
+    const ids=raw.ids.map(String),N=ids.length,bytes=decodeBase64ToBytes(raw.rgbB64);
+    if(bytes.length!==432*N)throw Error('支援卡指紋資料不完整');
+    const bank=new Map(),lum=new Float32Array(144);
+    for(const mask of [full,lower,upper]){
+      const vectors=new Float32Array(mask.D*N);
+      for(let i=0;i<N;i++)describe(bytes.subarray(432*i,432*(i+1)),mask,vectors,i*mask.D,lum);
+      bank.set(mask,vectors);
     }
-    const N = raw.ids.length;
-    const bytes = decodeBase64ToBytes(raw.rgbB64);
-    const dbRgb = new Float32Array(N * 432);
-    const dbGrad = new Float32Array(N * 200);
-    const tmpRgb = new Float32Array(432);
-    const tmpGrad = new Float32Array(200);
-    const tmpIn = new Float32Array(432);
-
-    for (let i = 0; i < N; i++) {
-      const base = i * 432;
-      for (let k = 0; k < 432; k++) tmpIn[k] = bytes[base + k];
-      computeDescriptorsFrom12(tmpIn, tmpRgb, tmpGrad);
-      dbRgb.set(tmpRgb, base);
-      dbGrad.set(tmpGrad, i * 200);
-    }
-
-    return {
-      N,
-      ids: raw.ids.map(String),
-      types: raw.types,
-      rarities: raw.rarities,
-      dbRgb,
-      dbGrad,
-    };
+    return {N,ids,types:raw.types||[],rarities:raw.rarities||[],bank};
   }
 
   function ensureFingerprintsLoaded() {
@@ -141,9 +101,7 @@
     return loadPromise;
   }
 
-  // =========================================================================
   // 2. Pixel Sampling Helpers (Pure TypedArray, Zero External Dependencies)
-  // =========================================================================
   function sampleCropTo12x12(rgba, W, H, rx0, ry0, rx1, ry1, outRgb12) {
     // Area/box-averaged 12x12 sampling for crisp downscaling without aliasing
     const cw = rx1 - rx0;
@@ -190,44 +148,31 @@
     return Math.max(0, sumLumSq / 144 - mean * mean); // luminance variance (rejects flat UI bars!)
   }
 
-  function detectTypeHint(rgba, W, H, bx0, by0, bx1, by1) {
-    const bw = bx1 - bx0;
-    const bh = by1 - by0;
-    const x0 = Math.max(0, Math.floor(bx0 + bw * 0.74));
-    const x1 = Math.min(W, Math.floor(bx0 + bw * 0.96));
-    const y0 = Math.max(0, Math.floor(by0 + bh * 0.03));
-    const y1 = Math.min(H, Math.floor(by0 + bh * 0.20));
-
-    let rSum = 0, gSum = 0, bSum = 0, cnt = 0;
-    for (let y = y0; y < y1; y++) {
-      let off = (y * W + x0) * 4;
-      for (let x = x0; x < x1; x++) {
-        const r = rgba[off], g = rgba[off + 1], b = rgba[off + 2];
-        const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
-        const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
-        if (mx - mn > 45 && mx > 90) {
-          rSum += r; gSum += g; bSum += b; cnt++;
-        }
-        off += 4;
+  function detectTypeHint(rgba,W,H,x0,y0,x1,y1){
+    const w=x1-x0,h=y1-y0, bins=new Uint32Array(360);
+    let n=0;
+    // Median hue of saturated chip pixels, with the wrap placed away from red.
+    // The white icon and occasional bits of artwork should not move the estimate.
+    for(let y=Math.max(0,Math.floor(y0+h*.023));y<Math.min(H,Math.floor(y0+h*.16));y++){
+      for(let x=Math.max(0,Math.floor(x0+w*.765));x<Math.min(W,Math.floor(x0+w*.95));x++){
+        const i=(W*y+x)*4,r=rgba[i],g=rgba[i+1],b=rgba[i+2];
+        const m=Math.max(r,g,b),d=m-Math.min(r,g,b);
+        if(d<=75)continue;
+        const hue=m===r?(g-b)/d:m===g?2+(b-r)/d:4+(r-g)/d;
+        bins[Math.round(60*(hue+1))%360]++;n++;
       }
     }
-    if (cnt < 8) return -1;
-    const r = rSum / cnt, g = gSum / cnt, b = bSum / cnt;
-    const cmax = Math.max(r, g, b);
-    const cmin = Math.min(r, g, b);
-    const d = cmax - cmin + 1e-6;
-    let hue;
-    if (cmax === r) hue = ((60 * ((g - b) / d)) % 360 + 360) % 360;
-    else if (cmax === g) hue = (60 * ((b - r) / d) + 120 + 360) % 360;
-    else hue = (60 * ((r - g) / d) + 240 + 360) % 360;
-
-    if (hue >= 185 && hue <= 235) return 0; // 速度
-    if (hue >= 342 || hue <= 14) return 1;  // 持久力
-    if (hue >= 15 && hue <= 40) return 2;   // 力量
-    if (hue >= 295 && hue < 342) return 3;  // 意志力
-    if (hue >= 125 && hue <= 178) return 4; // 智力
-    if (hue >= 41 && hue <= 68) return 5;   // 友人
-    if (hue >= 72 && hue <= 122) return 6;  // 團隊
+    if(n<8)return -1;
+    let i=0,acc=0;
+    while(i<359&&(acc+=bins[i])<n/2)i++;
+    const hue=i-60;
+    if(hue>=185&&hue<=235)return 0;
+    if(hue>=-10&&hue<=14)return 1;
+    if(hue>=15&&hue<=39)return 2;
+    if(hue>=-55&&hue< -10)return 3;
+    if(hue>=125&&hue<=178)return 4;
+    if(hue>=40&&hue<=68)return 5;
+    if(hue>=72&&hue<=122)return 6;
     return -1;
   }
 
@@ -270,7 +215,6 @@
       else break;
     }
 
-    // Also check for bright green/teal "租借 / 好友" badge on deck formation cards (y=[0.67..0.81], x=[0.12..0.88])
     const gy0 = Math.max(0, Math.floor(by0 + bh * 0.67));
     const gy1 = Math.min(H, Math.floor(by0 + bh * 0.81));
     const gx0 = Math.max(0, Math.floor(bx0 + bw * 0.12));
@@ -292,117 +236,192 @@
     return { lb, slotRatios, isBorrowedHint };
   }
 
-  // =========================================================================
-  // 3. Multi-Shift Matching Against All 472 Fingerprints (~1.5ms per tile!)
-  // =========================================================================
-  const MATCH_SHIFTS = [
-    [0.08, 0.16, 0.92, 0.72],
-    [0.06, 0.14, 0.94, 0.70],
-    [0.10, 0.18, 0.90, 0.74],
-    [0.08, 0.12, 0.92, 0.68],
-    [0.08, 0.20, 0.92, 0.76],
-    [0.08, 0.13, 0.92, 0.64], // handles below-card Lv pill height
-  ];
-
-  function matchSingleRect(rgba, W, H, box, db) {
-    const bw = box.x1 - box.x0;
-    const bh = box.y1 - box.y0;
-    const N = db.N;
-    const bestScores = new Float32Array(N).fill(-2);
-    const rgb12 = new Float32Array(432);
-    const vRgb = new Float32Array(432);
-    const vGrad = new Float32Array(200);
-
-    // Quick variance gate on central region to reject solid UI headers/bars immediately
-    const centralVar = sampleCropTo12x12(
-      rgba, W, H,
-      box.x0 + bw * 0.12, box.y0 + bh * 0.20,
-      box.x0 + bw * 0.88, box.y0 + bh * 0.70,
-      rgb12
-    );
-    if (centralVar < 95) return null;
-
-    const dbRgb = db.dbRgb;
-    const dbGrad = db.dbGrad;
-
-    for (let s = 0; s < MATCH_SHIFTS.length; s++) {
-      const sh = MATCH_SHIFTS[s];
-      sampleCropTo12x12(
-        rgba, W, H,
-        box.x0 + bw * sh[0], box.y0 + bh * sh[1],
-        box.x0 + bw * sh[2], box.y0 + bh * sh[3],
-        rgb12
-      );
-      computeDescriptorsFrom12(rgb12, vRgb, vGrad);
-
-      for (let i = 0; i < N; i++) {
-        let dotR = 0;
-        const offR = i * 432;
-        for (let k = 0; k < 432; k++) dotR += dbRgb[offR + k] * vRgb[k];
-        let dotG = 0;
-        const offG = i * 200;
-        for (let k = 0; k < 200; k++) dotG += dbGrad[offG + k] * vGrad[k];
-        const sc = 0.68 * dotR + 0.32 * dotG;
-        if (sc > bestScores[i]) bestScores[i] = sc;
+  // Straight frame edges score well regardless of the colours on either side.
+  // Only the edge pass is subsampled. Fingerprint pixels retain the input scale.
+  function project(data, W, H, left=0, right=W) {
+    const dx=new Float32Array(W), dy=new Float32Array(H);
+    const step=Math.max(1,Math.round((right-left)*H/740000));
+    const stride=W*4,side=4;
+    for(let y=1;y<H-1;y++){
+      let sum=0;
+      for(let x=left+1+(y%step),i=(W*y+x)*4;x<right-1;x+=step,i+=4*step){
+        const a=Math.abs(data[i+side]-data[i-side])+Math.abs(data[i+side+1]-data[i-side+1])+Math.abs(data[i+side+2]-data[i-side+2]);
+        const b=Math.abs(data[i+stride]-data[i-stride])+Math.abs(data[i+stride+1]-data[i-stride+1])+Math.abs(data[i+stride+2]-data[i-stride+2]);
+        dx[x]+=Math.max(0,Math.min(195,a-.6*b));
+        sum+=Math.max(0,Math.min(195,b-.6*a));
       }
+      dy[y]=sum;
     }
-
-    const typeHint = detectTypeHint(rgba, W, H, box.x0, box.y0, box.x1, box.y1);
-    if (typeHint >= 0) {
-      for (let i = 0; i < N; i++) {
-        if (db.types[i] === typeHint) bestScores[i] += 0.035;
-      }
-    }
-
-    // Extract Top-3 candidates
-    let i0 = -1, i1 = -1, i2 = -1;
-    let s0 = -2, s1 = -2, s2 = -2;
-    for (let i = 0; i < N; i++) {
-      const v = bestScores[i];
-      if (v > s0) {
-        s2 = s1; i2 = i1;
-        s1 = s0; i1 = i0;
-        s0 = v; i0 = i;
-      } else if (v > s1) {
-        s2 = s1; i2 = i1;
-        s1 = v; i1 = i;
-      } else if (v > s2) {
-        s2 = v; i2 = i;
-      }
-    }
-
-    const margin = s0 - s1;
-    // Strict acceptance gate: eliminates parent portraits, headers, chat overlays, buttons
-    if (s0 < 0.64 || (s0 < 0.75 && margin < 0.095)) return null;
-
-    const lbInfo = detectLimitBreakAndBorrow(rgba, W, H, box.x0, box.y0, box.x1, box.y1);
-    const confidence = Math.max(0, Math.min(99, Math.round(s0 * 100)));
-    const tier = (s0 >= 0.80 && margin >= 0.14) ? 'high' : 'medium';
-
-    const candidates = [
-      { id: db.ids[i0], score: Math.round(s0 * 1000) / 1000, pct: confidence },
-      { id: db.ids[i1], score: Math.round(s1 * 1000) / 1000, pct: Math.max(0, Math.min(99, Math.round(s1 * 100))) },
-      { id: db.ids[i2], score: Math.round(s2 * 1000) / 1000, pct: Math.max(0, Math.min(99, Math.round(s2 * 100))) },
-    ];
-
-    return {
-      cardId: db.ids[i0],
-      score: Math.round(s0 * 1000) / 1000,
-      margin: Math.round(margin * 1000) / 1000,
-      confidence,
-      tier,
-      lb: lbInfo.lb,
-      lbDetected: true,
-      isBorrowedHint: lbInfo.isBorrowedHint,
-      typeHint: typeHint >= 0 ? TYPE_NAMES[typeHint] : null,
-      candidates,
-      box: { ...box },
-    };
+    return {dx,dy,step:1};
   }
 
-  // =========================================================================
-  // 4. Multi-Pass Card Tile Localization (Grid Lists, Deck Formation, Detail)
-  // =========================================================================
+  function profile(raw,step) {
+    const n=raw.length, energy=new Float32Array(n), peaks=[];
+    let sum=0;
+    for(let i=step;i<n;i+=step) {
+      energy[i]=raw[i]+.5*(raw[i-step]+(raw[i+step]||0));
+      sum+=energy[i];
+    }
+    const mean=sum*step/n;
+    if(!mean) return {peaks,signal:energy};
+    for(let i=step;i<n;i+=step){
+      const v=energy[i];
+      if(v>1.12*mean && v>energy[i-step] && v>=(energy[i+step]||0))peaks.push(i);
+    }
+    peaks.sort((a,b)=>energy[b]-energy[a]);
+    const top=[],signal=new Float32Array(n);
+    for(const p of peaks){
+      if(top.some(t=>Math.abs(t-p)<4*step))continue;
+      top.push(p);
+      if(top.length>=52)break;
+    }
+    // Soft support around measured peaks allows a fractional pitch and JPEG blur.
+    for(const p of top) {
+      const v=Math.min(3,energy[p]/mean-.94);
+      for(let j=-5*step;j<=5*step;j++)if(p+j>=0&&p+j<n)
+        signal[p+j]=Math.max(signal[p+j],v*(1-Math.abs(j)/(6*step)));
+    }
+    return {peaks:top,signal};
+  }
+
+  // Fit repeated paired lines with an unknown first edge, pitch, gap and count.
+  function lattice(prof,lim) {
+    const {peaks,signal}=prof;
+    const minPitch=40, maxPitch=lim/2.73;
+    let best=null;
+    for(const a of peaks)for(const c of peaks){
+      const pitch=(c-a)/2;
+      if(pitch<minPitch||pitch>maxPitch)continue;
+      const minSpan=Math.round(pitch*.762);
+      const maxSpan=Math.round(pitch*.993);
+      const mid=Math.round(a+pitch);
+      if(!signal[mid])continue;
+      for(const d of peaks){
+        const span=d-a;
+        if(span<minSpan||span>maxSpan)continue;
+        const right=Math.round(mid+span);
+        if(!signal[right]&&!signal[c+span])continue;
+        const aspect=span/pitch;
+        const prior=1-.5*Math.abs(aspect-.90)-(aspect>.98 ? .27 : 0);
+        let score=0;
+        for(let k=0;k<7;k++){
+          const p=Math.round(a+k*pitch), q=p+span;
+          if(q>lim+3)break;
+          const l=signal[p]||0,r=signal[q]||0;
+          score+=.65*Math.min(l,r)+.35*Math.max(l,r);
+          if(k>=2){
+            const v=score/Math.pow(k+1,.53)*prior;
+            if(!best||v>best.v)best={a,pitch,span,n:k+1,v};
+          }
+        }
+      }
+    }
+    return best;
+  }
+  function rows(prof,w){
+    const {peaks,signal:s}=prof;
+    // Score the top, the level strip, the lower edge, then the type chip.
+    // Hard UI bars might be stronger than every frame edge, but lack the other landmarks.
+    const starts=[];
+    for(const a of peaks)for(const b of peaks) {
+      const d=b-a;
+      if(d<1.22*w||d>1.44*w)continue;
+      const h=d+1, v=.85*s[a]+s[b]+.95*s[Math.round(a+.846*h)]+.46*s[Math.round(a+.184*h)];
+      starts.push({a,h,v:v*(1-2.35*Math.abs(h/w-1.335))});
+    }
+    let best=null;
+    for(const r of starts)for(const t of starts){
+      if(t.a<=r.a||Math.abs(r.h-t.h)>.05*w)continue;
+      const h=(r.h+t.h)/2;
+      for(let n=1;n<=5;n++){
+        const pitch=(t.a-r.a)/n;
+        if(pitch<1.016*h||pitch>1.36*h)continue;
+        let total=0,count=0,span=0;
+        for(let y=r.a;y<=t.a+.1;y+=pitch){
+          let q=null,z=0;
+          for(const u of starts){
+            const dist=Math.abs(y-u.a),dh=Math.abs(h-u.h);
+            if(dist>5||dh>.05*w)continue;
+            const v=u.v*(1-dist*.11-dh*.034);
+            if(v>z){q=u;z=v;}
+          }
+          if(q){total+=z;count++;span+=q.h;}
+        }
+        const v=total/Math.pow(n+1,.42)*(1-.68*Math.abs(pitch/h-1.13));
+        if(!best||v>best.v)best={a:r.a,pitch,span:span/count,n:n+1,v};
+      }
+    }
+    return best;
+  }
+  function gridOf(data,W,H) {
+    const P=project(data,W,H), X=profile(P.dx,P.step);
+    const x=lattice(X,W);
+    if(!x||x.span<.075*Math.min(W,H)||x.v<1.68)return null;
+    let yStep=P.step,yEnergy=P.dy;
+    if(x.n*x.pitch<W*.76){
+      const py=project(data,W,H,x.a,Math.min(W,Math.round(x.a+x.n*x.pitch)));
+      yStep=py.step; yEnergy=py.dy;
+    }
+    const y=rows(profile(yEnergy,yStep),x.span);
+    if(!y)return null;
+    x.support=X.signal;
+    return {x,y};
+  }
+
+  function matchSingleRect(rgba,W,H,box,db,mode='grid',mask=full) {
+    const {x0,y0,x1,y1}=box,w=x1-x0,h=y1-y0;
+    const crop=new Float32Array(432),lum=new Float32Array(144),q=new Float32Array(mask.D);
+    const scores=new Float32Array(db.N).fill(-2),vectors=db.bank.get(mask);
+    const type=mask===lower?-1:detectTypeHint(rgba,W,H,x0,y0,x1,y1);
+    let best=-2;
+    function score(scale,dx,dy,ids) {
+      const cx=x0+(.5+dx)*w+.5,cy=y0+(.5+dy)*h+.5;
+      const v=sampleCropTo12x12(rgba,W,H,cx-w*scale*5/12,cy-h*scale*54/160,cx+w*scale*5/12,cy+h*scale*35/160,crop);
+      if(v<90)return;
+      describe(crop,mask,q,0,lum);
+      for(let i=0,n=ids?ids.length:db.N;i<n;i++){
+        const j=ids?ids[i]:i;
+        let dot=0;
+        for(let k=0,o=j*mask.D;k<mask.D;k++)dot+=vectors[o+k]*q[k];
+        const sim=dot*.965+(type<0||type===db.types[j] ? .035 : 0);
+        if(sim>scores[j])scores[j]=sim;
+        if(sim>best)best=sim;
+      }
+    }
+    score(mode==='grid' ? .968 : 1,0,0);
+    if(mode==='detail'){
+      for(const dy of [-.04,.04,-.08,.08])score(1,0,dy);
+    }
+    // Refine plausible matches only. Test the same alignments on competitors.
+    if(best>.54&&best<.95) {
+      const candidates=[];
+      for(let i=0;i<db.N;i++)if(scores[i]>Math.max(.22,best-.65))candidates.push(i);
+      candidates.sort((a,b)=>scores[b]-scores[a]);candidates.length=Math.min(7,candidates.length);
+      for(const sc of [.94,1.01]){
+        for(const dx of [-.017,0,.017])score(sc,dx,.008,candidates);
+        for(const dy of [-.044,-.018,.034])score(sc,0,dy,candidates);
+        for(const dx of [-.017,.017])score(sc,dx,.024,candidates);
+      }
+    }
+    let a=0,b=1,c=2;
+    if(scores[b]>scores[a])[a,b]=[b,a];
+    if(scores[c]>scores[b])[b,c]=[c,b];
+    if(scores[b]>scores[a])[a,b]=[b,a];
+    for(let i=3;i<db.N;i++){
+      const s=scores[i];
+      if(s>scores[c]){c=i;if(s>scores[b]){c=b;b=i;if(s>scores[a]){b=a;a=i;}}}
+    }
+    const top=scores[a],delta=top-scores[b];
+    // R portraits share uniform, pose and backdrop. Require stronger evidence.
+    if(db.rarities[a]===0&&top<.85)return null;
+    if(mask===full?(top<.735||delta<.095):(top<.79||delta<.13))return null;
+    const lb=detectLimitBreakAndBorrow(rgba,W,H,x0,y0,x1,y1);
+    const round=x=>Math.round(x*1000)/1000;
+    const candidates=[a,b,c].map(i=>({id:db.ids[i],score:round(scores[i]),pct:Math.max(0,Math.min(99,Math.round(scores[i]*100)))}));
+    return {cardId:db.ids[a],score:round(top),margin:round(delta),confidence:candidates[0].pct,
+      tier:top>=.90&&delta>=.18?'high':'medium',lb:mask===upper?0:lb.lb,lbDetected:mask!==upper,
+      isBorrowedHint:lb.isBorrowedHint,typeHint:TYPE_NAMES[type]||null,candidates,box};
+  }
   function medianNum(arr) {
     const s = arr.slice().sort((a, b) => a - b);
     const m = s.length >> 1;
@@ -543,7 +562,6 @@
     return boxes;
   }
 
-  // Pass 2 Fallback: Edge-guided portrait box finder for Card Detail screens (like IMG2) or dark-bg screenshots
   function detectFallbackDetailCandidates(rgba, W, H) {
     const candidates = [];
 
@@ -582,29 +600,8 @@
       }
     }
 
-    // 2b. Uniform 4-column and 5-column dark-bg / full-bleed card grid scan if light-panel missed
-    for (const cols of [4, 5]) {
-      const padX = Math.round(W * 0.035);
-      const usableW = W - padX * 2;
-      const cellW = usableW / cols;
-      const cardW = cellW * 0.90;
-      const cardH = cardW * 1.32;
-      const stepY = cardH * 1.12;
-      for (let y = Math.round(H * 0.16); y + cardH < H * 0.92; y += stepY) {
-        for (let c = 0; c < cols; c++) {
-          const x0 = Math.round(padX + c * cellW + cellW * 0.05);
-          candidates.push({
-            x0,
-            y0: Math.round(y),
-            x1: Math.round(x0 + cardW),
-            y1: Math.round(y + cardH),
-          });
-        }
-      }
-    }
     return candidates;
   }
-
   function boxIoU(a, b) {
     const ix0 = Math.max(a.x0, b.x0);
     const iy0 = Math.max(a.y0, b.y0);
@@ -640,60 +637,84 @@
     return kept;
   }
 
-  // =========================================================================
-  // 5. Public Scan API (Works on raw ImageData OR File/Blob/HTMLImageElement)
-  // =========================================================================
-  function scanImageData(rgba, W, H, db) {
-    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const rawBoxes = detectGridCandidatesLightPanel(rgba, W, H);
-    const hits = [];
 
-    for (let i = 0; i < rawBoxes.length; i++) {
-      const b = rawBoxes[i];
-      const bw = b.x1 - b.x0;
-      const bh = b.y1 - b.y0;
-      let res = matchSingleRect(rgba, W, H, b, db);
-
-      // If tile height includes a below-card Lv pill (ratio > 1.39), also test exact 3:4 top portrait!
-      if (bh / bw > 1.39) {
-        const trimmed = { x0: b.x0, y0: b.y0, x1: b.x1, y1: Math.min(H, Math.round(b.y0 + bw * 1.31)) };
-        const resTrim = matchSingleRect(rgba, W, H, trimmed, db);
-        if (resTrim && (!res || resTrim.score > res.score)) {
-          res = resTrim;
-        }
-      }
-      if (res) hits.push(res);
-    }
-
-    let finalHits = deduplicateDetections(hits);
-
-    // If Pass 1 (light panel grid) found 0 valid cards, run Pass 2 fallback (Card Detail / Dark BG)
-    if (finalHits.length === 0) {
-      const fbBoxes = detectFallbackDetailCandidates(rgba, W, H);
-      const fbHits = [];
-      for (let i = 0; i < fbBoxes.length; i++) {
-        const res = matchSingleRect(rgba, W, H, fbBoxes[i], db);
-        if (res && res.score >= 0.72 && res.margin >= 0.12) {
-          // Single card detail portraits don't render the bottom 4-diamond bar on the artwork
-          if (fbBoxes[i].x1 - fbBoxes[i].x0 > W * 0.22 && res.lb === 0) {
-            res.lb = 4;
-            res.lbDetected = false;
+  // Accept ImageData + db or the existing four-argument RGBA API.
+  function scanImageData(rgba,W,H,db){
+    if(rgba&&rgba.data){ db=db||W;W=rgba.width;H=rgba.height;rgba=rgba.data; }
+    if(!rgba||!W||!H||rgba.length!==4*W*H||!db||!db.bank)throw Error('Expected RGBA ImageData and prepared fingerprints');
+    const now=typeof performance==='undefined'?Date.now:()=>performance.now();
+    const start=now(), hits=[];
+    const g=gridOf(rgba,W,H);
+    if(g&&g.x.n<=6){
+      const {x,y}=g;
+      const h=Math.round(y.span),w=Math.round(Math.max(x.span, Math.min(x.pitch*.978,h/1.32)));
+      x.a-=Math.round((w-x.span)*.5);
+      const left=x.a-Math.min(2,Math.floor((x.a+2)/x.pitch))*x.pitch;
+      const top=y.a-Math.min(2,Math.floor((y.a+h*.38)/y.pitch))*y.pitch;
+      for(let yy=top;yy+.60*h<=H&&yy<y.a+(y.n+2)*y.pitch;yy+=y.pitch){
+        const first=hits.length;
+        for(let xx=left;xx+w<=W+2 && xx<x.a+x.pitch*(x.n+2);xx+=x.pitch){
+          if((xx<x.a||xx>=x.a+x.n*x.pitch)&&!x.support[Math.round(xx)]&&!x.support[Math.round(xx+w)])continue;
+          const box={x0:Math.round(xx),y0:Math.round(yy),x1:Math.round(xx+w),y1:Math.round(yy+h)};
+          let res=matchSingleRect(rgba,W,H,box,db);
+          if(!res||res.score<.84){
+            const edge=yy<y.a+y.pitch*.5?lower:yy>y.a+y.pitch*(y.n-1.5)?upper:null;
+            if(edge){
+              const part=matchSingleRect(rgba,W,H,box,db,'grid',edge);
+              if(part&&(!res||part.score>res.score+.025))res=part;
+            }
           }
-          fbHits.push(res);
+          if(res){res.isBorrowedHint=false;hits.push(res);}
+        }
+        // A desaturated control bar can cover an entire row of diamonds.
+        // Do not convert a missing observation to a measured limit break.
+        if(hits.length>first){
+          let n=0,colour=0,white=0;
+          for(let i=first;i<hits.length;i++){
+            const b=hits[i].box;
+            for(let j=Math.round(yy+h*.85);j<Math.min(H,yy+h*.98);j+=2)
+              for(let l=b.x0+3;l<b.x0+w*.47;l+=2){
+                const o=4*(W*j+l),r=rgba[o],g=rgba[o+1],b1=rgba[o+2];
+                if(Math.max(r,g,b1)-Math.min(r,g,b1)>38)colour++;
+                if(r+g+b1>684)white++;
+                n++;
+              }
+          }
+          if(yy+h*.985>H||colour<.24*n&&white>.19*n)
+            for(let i=first;i<hits.length;i++){hits[i].lbDetected=false;hits[i].lb=0;}
         }
       }
-      finalHits = deduplicateDetections(fbHits);
+      if(hits.length<3)hits.length=0;
     }
-
-    const elapsedMs = Math.max(1, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0));
-    return {
-      width: W,
-      height: H,
-      detections: finalHits,
-      elapsedMs,
-    };
+    if(!hits.length){
+      const candidates=detectGridCandidatesLightPanel(rgba,W,H);
+      for(const seed of candidates){
+        const b={...seed};
+        if(candidates.length>=4){
+          const line=candidates.filter(p=>Math.abs(p.y0-b.y0)<.13*(b.y1-b.y0));
+          if(line.length>=4){
+            const mw=medianNum(line.map(p=>p.x1-p.x0)),mh=medianNum(line.map(p=>p.y1-p.y0));
+            const cx=(b.x0+b.x1)/2,cy=(b.y0+b.y1)/2;
+            b.x0=Math.round(cx-mw*.47);b.x1=Math.round(cx+mw*.47);b.y0=Math.round(cy-mh*.48);b.y1=Math.round(cy+mh*.48);
+          }
+        }
+        const w=b.x1-b.x0, h=b.y1-b.y0;
+        if(h/w>1.39)b.y1=b.y0+Math.round(w*1.31);
+        const res=matchSingleRect(rgba,W,H,b,db,'deck');
+        if(res)hits.push(res);
+      }
+    }
+    if(!hits.length){
+      for(const b of detectFallbackDetailCandidates(rgba,W,H)) {
+        const res=matchSingleRect(rgba,W,H,b,db,'detail');
+        if(res&&res.score>=.72&&res.margin>=.12){
+          res.lb=4;res.lbDetected=false;res.isBorrowedHint=false;
+          hits.push(res);
+        }
+      }
+    }
+    return {width:W,height:H,detections:deduplicateDetections(hits),elapsedMs:now()-start};
   }
-
   function loadImageFromFile(file) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
@@ -713,7 +734,7 @@
   async function scanImageFile(file, options) {
     const db = await ensureFingerprintsLoaded();
     const img = await loadImageFromFile(file);
-    const maxW = (options && options.maxWidth) || 900;
+    const maxW = (options && options.maxWidth) || 1920;
     const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
     const W = Math.max(1, Math.round(img.naturalWidth * scale));
     const H = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -726,6 +747,16 @@
     const imageData = ctx.getImageData(0, 0, W, H);
 
     const res = scanImageData(imageData.data, W, H, db);
+    const CV = global.UmaCardVision;
+    if (CV && res.detections.length) {
+      if (options && options.yieldToMain) await options.yieldToMain();
+      const t1 = performance.now();
+      const rarityOf = (id) => ({ 1: 'R', 2: 'SR', 3: 'SSR' })[String(id)[0]];
+      const an = CV.analyzeScreenshot(imageData.data, W, H, res.detections.map((d) => d.box), res.detections.map((d) => rarityOf(d.cardId)));
+      res.detections = res.detections.map((d, i) => CV.toBatchDetection(d, an[i], (options && options.shot) || file.name));
+      res.elapsedMs += performance.now() - t1;
+    }
+    res.elapsedMs = Math.round(res.elapsedMs);
 
     // Render crisp annotated preview DataURL so the user visually sees every box found!
     const previewScale = Math.min(1, 560 / Math.max(W, H));
@@ -763,7 +794,7 @@
   }
 
   const api = {
-    TYPE_NAMES,
+    gridOf, matchSingleRect, TYPE_NAMES,
     RARITY_NAMES,
     ensureFingerprintsLoaded,
     prepareDatabase,
@@ -777,3 +808,4 @@
     global.UmaCardScanner = api;
   }
 })(typeof window !== 'undefined' ? window : globalThis);
+

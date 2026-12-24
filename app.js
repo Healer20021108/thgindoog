@@ -2015,18 +2015,68 @@
 
     if (!modal || !Scanner) return;
 
+    const CV = window.UmaCardVision;
+    const progressEl = document.getElementById('scanProgress');
+    const progressText = document.getElementById('scanProgressText');
+    const progressBar = document.getElementById('scanProgressBar');
+    const pillsEl = document.getElementById('scanFilterPills');
+    const lbFixBar = document.getElementById('scanLbFixBar');
+    const lbFixText = document.getElementById('scanLbFixText');
+    const skipRCheck = document.getElementById('scanSkipRCheck');
+
     const scanState = {
       target: 'box',         // 'box' | 'doctor'
       importMode: 'merge',   // 'merge' | 'replace'
-      screenshots: [],       // [{ fileName, previewUrl, count, elapsedMs }]
-      entries: [],           // [{ uid, cardId, lb, lbDetected, confidence, tier, isBorrowedHint, checked, candidates, expandedAlt }]
+      screenshots: [],       // [{ fileName, previewUrl, count, occluded, elapsedMs }]
+      dets: [],              // raw detections of every screenshot, merged again whenever new screenshots arrive
+      edits: new Map(),      // entry key -> { lb, checked, cardId } made by the user; survives a re-merge
+      entries: [],
+      filter: 'all',         // 'all' | 'review' | 'SSR' | 'SR' | 'R'
+      seenFiles: new Set(),
+      confirmUnknown: false,
       totalMs: 0,
     };
-    let uidSeq = 1;
+    let scanRun = 0; // bump to cancel a running batch
+    let scanBusy = false;
+    const scanQueue = [];
+    const yieldToMain = () => (window.scheduler && window.scheduler.yield ? window.scheduler.yield() : new Promise(r => setTimeout(r, 0)));
+    const isSkipped = (e) => scanState.target === 'box' && skipRCheck.checked && e.rarity === 'R';
+    const isChosen = (e) => e.checked && !isSkipped(e);
+    const lbUnknown = (e) => scanState.target === 'box' && !e.lbDetected;
+
+    function rebuildEntries() {
+      const merged = scanState.target === 'doctor'
+        // Deck order matters and the same card can legally appear twice (own + borrowed): never merge here
+        ? scanState.dets.map((d, i) => Object.assign({ order: i, checked: true, needsReview: d.tier !== 'high', reviewReasons: [], rarity: (db.cardById.get(d.cardId) || {}).rarity }, d))
+        : CV.mergeBatchDetections(scanState.dets, { cardById: db.cardById, existingLb: id => (ownedCardIds.has(id) ? getCardLb(id) : undefined) }).entries;
+      scanState.entries = merged.filter(e => db.cardById.has(e.cardId)).map(e => {
+        const key = `${e.cardId}|${e.isBorrowedHint ? 'b' : ''}|${e.reviewReasons.includes('dup-in-shot') ? e.order : ''}|${scanState.target === 'doctor' ? e.order : ''}`;
+        const ent = Object.assign(e, { uid: key, expandedAlt: false });
+        const ed = scanState.edits.get(key);
+        if (ed) {
+          if (ed.lb !== undefined) { ent.lb = ed.lb; ent.lbDetected = true; }
+          if (ed.checked !== undefined) ent.checked = ed.checked;
+          if (ed.cardId) { ent.cardId = ed.cardId; ent.rarity = db.cardById.get(ed.cardId).rarity; }
+          if (ed.done) ent.needsReview = false;
+        }
+        return ent;
+      });
+    }
+    function editEntry(ent, patch) {
+      const ed = scanState.edits.get(ent.uid) || {};
+      scanState.edits.set(ent.uid, Object.assign(ed, patch));
+      scanState.confirmUnknown = false;
+    }
 
     function resetScan() {
+      stopScan();
       scanState.screenshots = [];
+      scanState.dets = [];
       scanState.entries = [];
+      scanState.edits.clear();
+      scanState.seenFiles.clear();
+      scanState.filter = 'all';
+      scanState.confirmUnknown = false;
       scanState.totalMs = 0;
       statusEl.textContent = '';
       resultsArea.classList.add('hidden');
@@ -2063,73 +2113,88 @@
       const files = Array.from(fileList || []).filter(f => f && f.type && f.type.startsWith('image/'));
       if (!files.length) { showToast('請選擇 PNG / JPG 截圖圖片檔'); return; }
 
-      statusEl.textContent = `正在載入離線指紋庫並掃描 ${files.length} 張截圖...`;
+      const fileKey = (f) => `${f.name}|${f.size}|${f.lastModified}`;
+      const fresh = files.filter(f => {
+        const k = fileKey(f);
+        if (scanState.seenFiles.has(k)) return false;
+        scanState.seenFiles.add(k);
+        return true;
+      });
+      if (!fresh.length) { showToast('這些截圖已經掃描過了'); return; }
+      scanQueue.push(...fresh);
+      if (scanBusy) return; // the running loop below picks the new files up
+      scanBusy = true;
+      const run = ++scanRun;
+      const failed = [];
+      let done = 0;
+      const setProgress = (label) => {
+        progressBar.style.transform = `scaleX(${done / (done + scanQueue.length || 1)})`;
+        progressText.textContent = label;
+      };
+      statusEl.textContent = '';
+      dz.classList.add('hidden');
+      progressEl.classList.remove('hidden');
+      setProgress(`載入離線指紋庫…（共 ${scanQueue.length} 張截圖）`);
       try {
         await Scanner.ensureFingerprintsLoaded();
-        let addedCount = 0;
-
-        for (let fi = 0; fi < files.length; fi++) {
-          const f = files[fi];
-          statusEl.textContent = `掃描中（${fi + 1}/${files.length}）：${f.name || '截圖'}...`;
-          const res = await Scanner.scanImageFile(f);
-          scanState.totalMs += res.elapsedMs;
-          scanState.screenshots.push({
-            fileName: res.fileName,
-            previewUrl: res.previewUrl,
-            count: res.detections.length,
-            elapsedMs: res.elapsedMs,
-          });
-
-          for (const det of res.detections) {
-            if (!db.cardById.has(det.cardId)) continue;
-            if (scanState.target === 'box') {
-              // Deduplicate across multiple scrolling box screenshots
-              const existing = scanState.entries.find(e => e.cardId === det.cardId);
-              if (existing) {
-                if (det.confidence > existing.confidence) {
-                  existing.confidence = det.confidence;
-                  existing.tier = det.tier;
-                  existing.candidates = det.candidates;
-                }
-                if (det.lbDetected && det.lb > existing.lb) {
-                  existing.lb = det.lb;
-                  existing.lbDetected = true;
-                }
-                continue;
-              }
-            }
-            scanState.entries.push({
-              uid: uidSeq++,
-              cardId: det.cardId,
-              lb: det.lb,
-              lbDetected: Boolean(det.lbDetected),
-              confidence: det.confidence,
-              tier: det.tier,
-              isBorrowedHint: Boolean(det.isBorrowedHint),
-              // In box mode, auto-untick detected borrowed cards so user doesn't pollute own box
-              checked: scanState.target === 'doctor' ? true : !det.isBorrowedHint,
-              candidates: det.candidates || [],
-              expandedAlt: det.tier !== 'high',
+        while (scanQueue.length && run === scanRun) {
+          await yieldToMain(); // let taps, scrolling and the progress bar through between screenshots
+          if (run !== scanRun) break;
+          const f = scanQueue[0];
+          try {
+            const res = await Scanner.scanImageFile(f, { shot: scanState.screenshots.length, yieldToMain });
+            if (run !== scanRun) break;
+            scanState.totalMs += res.elapsedMs;
+            scanState.screenshots.push({
+              fileName: res.fileName,
+              previewUrl: res.previewUrl,
+              count: res.detections.length,
+              occluded: res.detections.filter(d => d.bottomOccluded).length,
+              elapsedMs: res.elapsedMs,
             });
-            addedCount++;
+            scanState.dets.push(...res.detections);
+          } catch (err) {
+            if (run !== scanRun) break;
+            failed.push(f.name || '未命名'); // one broken file must not abort the other 19
+            scanState.seenFiles.delete(fileKey(f));
           }
-        }
-
-        if (scanState.entries.length === 0) {
-          statusEl.textContent = '未偵測到支援卡卡面。請確認截圖包含完整的「支援卡片一覽／強化」卡牆或「編組資訊」6 卡列。';
-          resultsArea.classList.remove('hidden');
-          renderScanResults();
-        } else {
-          statusEl.textContent = '';
-          dz.classList.add('hidden');
-          resultsArea.classList.remove('hidden');
-          renderScanResults();
-          showToast(`掃描完成！辨識出 ${scanState.entries.length} 張支援卡（${scanState.totalMs} ms）`);
+          scanQueue.shift();
+          done++;
+          setProgress(`掃描中 ${done}/${done + scanQueue.length} · 已讀到 ${scanState.dets.length} 格卡面`);
         }
       } catch (err) {
+        scanQueue.splice(0).forEach(f => scanState.seenFiles.delete(fileKey(f)));
         statusEl.textContent = `掃描失敗：${err.message || err}`;
+        dz.classList.remove('hidden');
+        progressEl.classList.add('hidden');
+        scanBusy = false;
+        return;
       }
+      if (run !== scanRun) return; // stopped or reset: whoever bumped scanRun cleans up
+      scanBusy = false;
+      progressEl.classList.add('hidden');
+      showScanOutcome(failed);
     }
+
+    function showScanOutcome(failed) {
+      scanState.confirmUnknown = false;
+      rebuildEntries();
+      dz.classList.toggle('hidden', scanState.screenshots.length > 0);
+      resultsArea.classList.toggle('hidden', scanState.screenshots.length === 0);
+      renderScanResults();
+      const review = scanState.entries.filter(e => e.needsReview && !isSkipped(e)).length;
+      showToast(scanState.entries.length
+        ? `完成！${scanState.entries.length} 張不重複${review ? `，${review} 張待確認` : '，全部高信心'}${failed.length ? `；${failed.length} 張讀取失敗` : ''}`
+        : (failed.length ? `${failed.length} 張圖片無法讀取` : '未偵測到支援卡，請確認截圖包含完整卡面'));
+    }
+
+    function stopScan() {
+      scanRun++;
+      scanBusy = false;
+      scanQueue.splice(0).forEach(f => scanState.seenFiles.delete(`${f.name}|${f.size}|${f.lastModified}`));
+      progressEl.classList.add('hidden');
+    }
+    document.getElementById('scanCancelBtn').addEventListener('click', () => { stopScan(); showScanOutcome([]); });
 
     fileInput.addEventListener('change', (ev) => { handleFiles(ev.target.files); ev.target.value = ''; });
     addMoreInput.addEventListener('change', (ev) => { handleFiles(ev.target.files); ev.target.value = ''; });
@@ -2162,112 +2227,149 @@
         return;
       }
 
-      summaryEl.textContent = `已掃描 ${scanState.screenshots.length} 張截圖 · 辨識 ${scanState.entries.length} 張卡 · 共 ${scanState.totalMs} ms`;
+      const tiles = scanState.dets.length;
+      summaryEl.textContent = `${scanState.screenshots.length} 張截圖 · ${tiles} 格 → ${scanState.entries.length} 張不重複 · ${scanState.totalMs} ms`;
       previewStrip.innerHTML = scanState.screenshots.map((sc, i) => `
         <div class="scan-preview-card" title="${esc(sc.fileName)}">
-          <img src="${sc.previewUrl}" alt="截圖 #${i + 1}" />
+          <img src="${sc.previewUrl}" alt="截圖 #${i + 1}" decoding="async" />
           <div class="scan-preview-meta tabular">
             <span>圖 #${i + 1}</span>
-            <span class="${sc.count > 0 ? 'text-emerald' : 'text-rose'}">${sc.count} 張</span>
+            <span class="${sc.count > 0 ? 'text-emerald' : 'text-rose'}">${sc.count} 張${sc.occluded ? ` · 遮 ${sc.occluded}` : ''}</span>
           </div>
         </div>
       `).join('');
-
-      if (!scanState.entries.length) {
-        cardsList.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:24px; color:var(--text-3);">未偵測到支援卡，請試著上傳更清晰的遊戲原圖截圖。</div>`;
-      } else {
-        cardsList.innerHTML = scanState.entries.map((ent) => {
-          const c = db.cardById.get(ent.cardId);
-          if (!c) return '';
-          const confCls = ent.tier === 'high' ? 'badge-emerald' : 'badge-amber';
-          const altCands = ent.candidates.filter(x => x.id !== ent.cardId && db.cardById.has(x.id)).slice(0, 2);
-          return `
-            <div class="scan-item ${ent.checked ? 'checked' : ''} ${ent.isBorrowedHint || ent.tier !== 'high' ? 'is-warn' : ''}" data-uid="${ent.uid}">
-              <div class="scan-item-top">
-                <input type="checkbox" class="scan-item-check" data-toggle-uid="${ent.uid}" ${ent.checked ? 'checked' : ''} />
-                <div class="thumb-sq" style="width:44px; height:44px;">
-                  <img referrerpolicy="no-referrer" src="${cardThumbUrl(c.id)}" alt="${esc(c.name)}" />
-                </div>
-                <div style="min-width:0; flex:1;">
-                  <div style="font-weight:700; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(c.name)} <span style="font-weight:500; font-size:11px; color:var(--text-2);">[${esc(c.title)}]</span></div>
-                  <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:2px;">
-                    <span class="badge badge-muted">${esc(c.rarity)} ${esc(c.type)}</span>
-                    <span class="badge ${confCls} tabular">${ent.confidence}%${ent.tier === 'high' ? '' : ' 請確認'}</span>
-                    ${ent.isBorrowedHint ? `<span class="badge badge-amber">疑似租借</span>` : ''}
-                  </div>
-                </div>
-                <button type="button" class="scan-lb-btn ${ent.lb < 4 ? 'lb-low' : ''}" data-lb-uid="${ent.uid}" title="點擊調整突破數（0破～滿破）">${LB_LABELS[ent.lb]}</button>
-              </div>
-              ${altCands.length && ent.expandedAlt ? `
-                <div class="scan-alt-row">
-                  <span>誤判？改選：</span>
-                  ${altCands.map(alt => {
-                    const ac = db.cardById.get(alt.id);
-                    return `<button type="button" class="scan-alt-pill" data-swap-uid="${ent.uid}" data-swap-id="${esc(ac.id)}">
-                      <img referrerpolicy="no-referrer" src="${cardThumbUrl(ac.id)}" alt="${esc(ac.name)}" />
-                      <span>${esc(ac.name)}(${alt.pct}%)</span>
-                    </button>`;
-                  }).join('')}
-                </div>
-              ` : (altCands.length ? `
-                <div style="display:flex; justify-content:flex-end; margin-top:-3px;">
-                  <button type="button" class="btn btn-xs btn-ghost" style="min-height:22px; font-size:10.5px; padding:0 7px; border:none;" data-expand-alt="${ent.uid}">展開候選卡 ▾</button>
-                </div>
-              ` : '')}
-            </div>
-          `;
-        }).join('');
-      }
-
-      const selEntries = scanState.entries.filter(e => e.checked);
-      selectedCountEl.textContent = `已勾選 ${selEntries.length} / ${scanState.entries.length} 張`;
-      applyBtn.disabled = selEntries.length === 0;
-      applyBtn.textContent = scanState.target === 'doctor'
-        ? `帶入前 ${Math.min(6, selEntries.length)} 張卡到配卡體檢`
-        : `匯入這 ${selEntries.length} 張卡到我的卡庫`;
-
-      cardsList.querySelectorAll('[data-toggle-uid]').forEach(chk => {
-        chk.addEventListener('change', () => {
-          const ent = scanState.entries.find(e => e.uid === Number(chk.dataset.toggleUid));
-          if (ent) { ent.checked = chk.checked; renderScanResults(); }
-        });
-      });
-      cardsList.querySelectorAll('[data-lb-uid]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const ent = scanState.entries.find(e => e.uid === Number(btn.dataset.lbUid));
-          if (ent) {
-            ent.lb = (ent.lb + 4) % 5; // 4->3->2->1->0->4
-            ent.lbDetected = true;
-            renderScanResults();
-          }
-        });
-      });
-      cardsList.querySelectorAll('[data-swap-uid]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const ent = scanState.entries.find(e => e.uid === Number(btn.dataset.swapUid));
-          if (ent) {
-            ent.cardId = btn.dataset.swapId;
-            ent.tier = 'high';
-            ent.checked = true;
-            ent.expandedAlt = false;
-            renderScanResults();
-          }
-        });
-      });
-      cardsList.querySelectorAll('[data-expand-alt]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const ent = scanState.entries.find(e => e.uid === Number(btn.dataset.expandAlt));
-          if (ent) {
-            ent.expandedAlt = true;
-            renderScanResults();
-          }
-        });
-      });
+      renderScanList();
     }
 
+    const REVIEW_LABEL = {
+      'id-uncertain': '卡面待確認', 'lb-missing': '突破未讀到', 'lb-uncertain': '突破不確定', 'lb-conflict': '突破前後不一',
+      'rarity-mismatch': '稀有度不符', 'type-mismatch': '類型不符', 'dup-in-shot': '同圖重複',
+    };
+    const inFilter = (e) => scanState.filter === 'all' || (scanState.filter === 'review' ? e.needsReview && !isSkipped(e) : e.rarity === scanState.filter);
+
+    function scanItemHtml(ent) {
+      const c = db.cardById.get(ent.cardId);
+      const altCands = (ent.candidates || []).filter(x => x.id !== ent.cardId && db.cardById.has(x.id)).slice(0, 2);
+      const showAlt = altCands.length && (ent.expandedAlt || (ent.needsReview && ent.tier !== 'high'));
+      const unknown = lbUnknown(ent);
+      return `
+        <div class="scan-item ${isChosen(ent) ? 'checked' : ''} ${ent.needsReview ? 'is-warn' : ''} ${isSkipped(ent) ? 'is-skipped' : ''}" data-uid="${esc(ent.uid)}">
+          <div class="scan-item-top">
+            <input type="checkbox" class="scan-item-check" data-act="toggle" aria-label="匯入 ${esc(c.name)}" ${isChosen(ent) ? 'checked' : ''} ${isSkipped(ent) ? 'disabled' : ''} />
+            <div class="thumb-sq" style="width:44px; height:44px;">
+              <img referrerpolicy="no-referrer" loading="lazy" decoding="async" src="${cardThumbUrl(c.id)}" alt="${esc(c.name)}" />
+            </div>
+            <div style="min-width:0; flex:1;">
+              <div style="font-weight:700; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(c.name)} <span style="font-weight:500; font-size:11px; color:var(--text-2);">[${esc(c.title)}]</span></div>
+              <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:2px;">
+                <span class="badge badge-muted">${esc(c.rarity)} ${esc(c.type)}</span>
+                ${ent.needsReview ? (ent.reviewReasons || []).map(r => `<span class="badge badge-amber">${REVIEW_LABEL[r] || r}</span>`).join('') : ''}
+                ${ent.isBorrowedHint ? '<span class="badge badge-amber">疑似租借</span>' : ''}
+                ${altCands.length && !showAlt ? '<button type="button" class="btn btn-xs btn-ghost" data-act="alt" style="min-height:22px; font-size:10.5px; padding:0 6px; border:none;">不是這張？</button>' : ''}
+              </div>
+            </div>
+            <button type="button" class="scan-lb-btn ${unknown ? 'lb-unknown' : (ent.lb < 4 ? 'lb-low' : '')}" data-act="lb" title="點擊調整突破數（0破～滿破）">${unknown ? '突破？' : (ent.lb === null || ent.lb === undefined ? '—' : LB_LABELS[ent.lb])}</button>
+          </div>
+          ${showAlt ? `
+            <div class="scan-alt-row"><span>改選：</span>
+              ${altCands.map(alt => { const ac = db.cardById.get(alt.id); return `<button type="button" class="scan-alt-pill" data-act="swap" data-id="${esc(ac.id)}"><img referrerpolicy="no-referrer" loading="lazy" src="${cardThumbUrl(ac.id)}" alt="" /><span>${esc(ac.name)}(${alt.pct}%)</span></button>`; }).join('')}
+              <button type="button" class="scan-alt-pill" data-act="ok">卡面正確 ✓</button>
+            </div>` : ''}
+        </div>`;
+    }
+
+    function updateScanCounts() {
+      const E2 = scanState.entries;
+      const n = { all: E2.length, review: E2.filter(e => e.needsReview && !isSkipped(e)).length, SSR: 0, SR: 0, R: 0 };
+      E2.forEach(e => { n[e.rarity] = (n[e.rarity] || 0) + 1; });
+      pillsEl.classList.toggle('hidden', scanState.target === 'doctor');
+      pillsEl.innerHTML = [['all', '全部'], ['review', '⚠ 待確認'], ['SSR', 'SSR'], ['SR', 'SR'], ['R', 'R']]
+        .filter(([k]) => n[k] > 0 || k === 'all')
+        .map(([k, label]) => `<button type="button" role="tab" aria-selected="${scanState.filter === k}" class="scan-pill tabular ${scanState.filter === k ? 'active' : ''} ${k === 'review' ? 'warn' : ''}" data-filter="${k}">${label} ${n[k]}${k === 'R' && skipRCheck.checked ? '（略過）' : ''}</button>`).join('');
+      const chosen = E2.filter(isChosen);
+      const unknown = chosen.filter(e => lbUnknown(e) && !ownedCardIds.has(e.cardId));
+      lbFixBar.classList.toggle('hidden', unknown.length === 0);
+      lbFixText.textContent = `${unknown.length} 張突破數被底部列遮住，補拍下一頁或直接指定：`;
+      selectedCountEl.textContent = `已勾選 ${chosen.length} / ${E2.length} 張`;
+      applyBtn.disabled = chosen.length === 0;
+      applyBtn.textContent = scanState.target === 'doctor'
+        ? `帶入前 ${Math.min(6, chosen.length)} 張卡到配卡體檢`
+        : (scanState.confirmUnknown ? `仍要匯入（${unknown.length} 張暫以滿破計）` : `匯入這 ${chosen.length} 張卡到我的卡庫`);
+      return unknown;
+    }
+
+    function renderScanList() {
+      updateScanCounts();
+      const list = scanState.entries.filter(inFilter);
+      cardsList.innerHTML = list.length
+        ? list.map(scanItemHtml).join('')
+        : '<div style="grid-column:1/-1; text-align:center; padding:24px; color:var(--text-3);">這個分類沒有卡片。</div>';
+    }
+    function refreshItem(ent) { // touch one row instead of rebuilding 285
+      const el = Array.from(cardsList.children).find(x => x.dataset.uid === ent.uid);
+      if (el) el.outerHTML = scanItemHtml(ent);
+      updateScanCounts();
+    }
+
+    pillsEl.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-filter]');
+      if (!b) return;
+      scanState.filter = b.dataset.filter;
+      renderScanList();
+      cardsList.scrollTop = 0;
+      if (cardsList.getBoundingClientRect().top < pillsEl.getBoundingClientRect().bottom) cardsList.scrollIntoView({ block: 'start' });
+    });
+    skipRCheck.addEventListener('change', renderScanList);
+    lbFixBar.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-bulk-lb]');
+      if (!b) return;
+      const lb = Number(b.dataset.bulkLb);
+      scanState.entries.filter(e => isChosen(e) && lbUnknown(e) && !ownedCardIds.has(e.cardId)).forEach(e => {
+        editEntry(e, { lb });
+        Object.assign(e, { lb, lbDetected: true, reviewReasons: e.reviewReasons.filter(r => r !== 'lb-missing') });
+        e.needsReview = e.reviewReasons.length > 0;
+      });
+      renderScanList();
+    });
+    // One delegated listener for every row
+    cardsList.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-act]');
+      const row = ev.target.closest('.scan-item');
+      if (!b || !row) return;
+      const ent = scanState.entries.find(e => e.uid === row.dataset.uid);
+      if (!ent) return;
+      const act = b.dataset.act;
+      if (act === 'toggle') { ent.checked = b.checked; editEntry(ent, { checked: ent.checked }); }
+      else if (act === 'lb') {
+        const from = ent.lbDetected ? ent.lb : (ent.lbSuggested === null || ent.lbSuggested === undefined ? 0 : ent.lbSuggested + 1);
+        ent.lb = (from + 4) % 5; // 4->3->2->1->0->4 ; unknown starts at the stored value, else 滿破
+        ent.lbDetected = true;
+        ent.reviewReasons = (ent.reviewReasons || []).filter(r => !r.startsWith('lb-'));
+        ent.needsReview = ent.reviewReasons.length > 0;
+        editEntry(ent, { lb: ent.lb });
+      } else if (act === 'swap' || act === 'ok') {
+        if (act === 'swap') { ent.cardId = b.dataset.id; ent.rarity = db.cardById.get(ent.cardId).rarity; ent.checked = true; }
+        ent.tier = 'high';
+        ent.expandedAlt = false;
+        ent.reviewReasons = (ent.reviewReasons || []).filter(r => r.startsWith('lb-'));
+        ent.needsReview = ent.reviewReasons.length > 0;
+        editEntry(ent, { cardId: ent.cardId, checked: ent.checked, done: !ent.needsReview });
+      } else if (act === 'alt') ent.expandedAlt = true;
+      refreshItem(ent);
+    });
+
     applyBtn.addEventListener('click', () => {
-      const chosen = scanState.entries.filter(e => e.checked && db.cardById.has(e.cardId));
+      const chosen = scanState.entries.filter(e => isChosen(e) && db.cardById.has(e.cardId));
       if (!chosen.length) return;
+      // getCardLb() falls back to 滿破 for cards without a stored value, so an unread LB must be acknowledged once
+      if (scanState.target === 'box' && syncLbCheck.checked && !scanState.confirmUnknown
+        && chosen.some(e => lbUnknown(e) && !ownedCardIds.has(e.cardId))) {
+        scanState.confirmUnknown = true;
+        scanState.filter = 'review';
+        renderScanList();
+        showToast('有突破數沒讀到的卡，請確認後再按一次匯入');
+        return;
+      }
 
       if (scanState.target === 'doctor') {
         const ids = chosen.slice(0, 6).map(e => e.cardId);
@@ -2283,8 +2385,12 @@
 
       // Box Import Mode
       if (scanState.importMode === 'replace') {
+        // "僅匯入 SSR＋SR" must not wipe R cards the user already owns
+        const keep = skipRCheck.checked ? Array.from(ownedCardIds).filter(id => (db.cardById.get(id) || {}).rarity === 'R') : [];
+        const keepLb = keep.map(id => getCardLb(id));
         ownedCardIds.clear();
         cardLbs = {};
+        keep.forEach((id, i) => { ownedCardIds.add(id); setCardLb(id, keepLb[i]); });
       }
       const syncLb = syncLbCheck.checked;
       let added = 0;
