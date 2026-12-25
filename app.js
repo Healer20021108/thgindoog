@@ -13,6 +13,7 @@
   const STORAGE_LINEAGE_KEY = 'umaspark_lineage_v3';
   const STORAGE_SETTINGS_KEY = 'umaspark_settings_v1';
   const STORAGE_TOUR_KEY = 'umaspark_tour_done_v1';
+  const STORAGE_FEEDBACK_KEY = 'umaspark_feedback_queue_v1';
   const QUICK_LINEAGE_CHARAS = ['愛麗速子', '成田路', '富士奇石', '小栗帽', '北部玄駒', '萊茵實力'];
   const LB_LABELS = ['0破', '1破', '2破', '3破', '滿破'];
 
@@ -349,7 +350,7 @@
     document.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') {
         if (tourActive) { endTour(true); return; }
-        ['trackModal', 'condModal', 'cardDetailModal', 'pickerModal', 'csvModal', 'scanModal'].forEach(closeModal);
+        ['trackModal', 'condModal', 'cardDetailModal', 'pickerModal', 'csvModal', 'scanModal', 'feedbackModal'].forEach(closeModal);
       }
     });
 
@@ -694,6 +695,7 @@
     document.getElementById('copySummaryBtn').addEventListener('click', copyStreamSummary);
     initCsvModal();
     initScanModal();
+    initFeedbackModal();
     initTour();
   }
 
@@ -1073,8 +1075,16 @@
   // =========================================================================
   // TAB 1: Hero 6-Card Deck Showcase + 3-Generation 6-Ancestor Lineage Tree
   // =========================================================================
-  function renderSingleDeckStage(deck, heading, coreTotal) {
+  let reportDeckRegistry = new Map();
+
+  function renderSingleDeckStage(deck, heading, coreTotal, reportMeta) {
     const idsStr = deck.cards.map(x => x.card.id).join(',');
+    const reportKey = `rk_${reportDeckRegistry.size}`;
+    reportDeckRegistry.set(reportKey, {
+      source: (reportMeta && reportMeta.source) || 'recommend',
+      label: (reportMeta && reportMeta.label) || heading,
+      deck,
+    });
     const isExp = state.objectiveMode === 'expected' && deck.expectedValue !== null;
     const isPhys = state.valuationMode === 'physics';
     const valStr = isPhys ? `期望 +${deck.expectedValue.toFixed(2)} 馬身` : `期望值 ${deck.expectedValue.toFixed(1)}`;
@@ -1094,7 +1104,13 @@
             <strong style="font-size:16px;">${esc(heading)}</strong>
             ${metricBadges}
           </div>
-          <button type="button" class="btn btn-xs btn-ghost send-doctor-btn" data-ids="${esc(idsStr)}">帶入配卡體檢</button>
+          <div class="deck-head-actions">
+            <button type="button" class="btn btn-xs btn-feedback report-deck-btn" data-report-key="${esc(reportKey)}" title="覺得這組牌怪怪的？一鍵複製回報內容幫演算法對答案">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+              回報牌組問題
+            </button>
+            <button type="button" class="btn btn-xs btn-ghost send-doctor-btn" data-ids="${esc(idsStr)}">帶入配卡體檢</button>
+          </div>
         </div>
 
         <div class="deck-cards-row">
@@ -1228,7 +1244,7 @@
       `;
     } else if (activeNode.deck) {
       const title = `${activeNode.role}（${activeNode.charaName || '不排除'}）最佳推薦配卡`;
-      html += renderSingleDeckStage(activeNode.deck, title, coreTotal);
+      html += renderSingleDeckStage(activeNode.deck, title, coreTotal, { source: 'lineage', label: title });
     } else {
       html += `<div class="deck-stage" style="text-align:center; padding:36px; color:var(--text-2);">${esc(activeNode.warning || '此節點目前可用卡片不足。')}</div>`;
     }
@@ -1298,6 +1314,7 @@
     const container = document.getElementById('decksStageContainer');
     const { skillEval, singleRes, treeRes } = latestCalc;
     const coreTotal = skillEval.coreTargets.length;
+    reportDeckRegistry = new Map();
 
     if (state.activeDeckRank !== 'dual') {
       const reqIdx = Number(state.activeDeckRank) || 0;
@@ -1314,7 +1331,8 @@
       if (reqIdx > 0 && actualIdx !== reqIdx) {
         html += `<div style="margin-bottom:12px; padding:8px 14px; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border); color:var(--text-2); font-size:12px;">目前條件下共有 ${singleRes.decks.length} 套彼此差異 ≥2 張卡的獨立配卡，已顯示方案 #${actualIdx + 1}。</div>`;
       }
-      html += renderSingleDeckStage(deck, actualIdx === 0 ? '最佳推薦配卡 #1（點擊任意卡面看完整技能）' : `多樣化備選配卡 #${actualIdx + 1}（與前案至少更換 2 張）`, coreTotal);
+      const rankLabel = actualIdx === 0 ? '最佳推薦配卡 #1' : `多樣化備選配卡 #${actualIdx + 1}`;
+      html += renderSingleDeckStage(deck, actualIdx === 0 ? '最佳推薦配卡 #1（點擊任意卡面看完整技能）' : `多樣化備選配卡 #${actualIdx + 1}（與前案至少更換 2 張）`, coreTotal, { source: 'recommend', label: rankLabel });
       container.innerHTML = html;
     } else {
       ensureTreeCalc();
@@ -1328,6 +1346,12 @@
 
     bindCardInspectClicks(container);
     container.querySelectorAll('.pin-trigger-btn').forEach(b => b.addEventListener('click', () => togglePinSkill(b.dataset.pin)));
+    container.querySelectorAll('.report-deck-btn').forEach(b => {
+      b.addEventListener('click', () => {
+        const entry = reportDeckRegistry.get(b.dataset.reportKey);
+        if (entry) openFeedbackModal(entry);
+      });
+    });
     container.querySelectorAll('.send-doctor-btn').forEach(b => {
       b.addEventListener('click', () => {
         const ids = b.dataset.ids.split(',').filter(Boolean);
@@ -1491,12 +1515,16 @@
     reportEl.innerHTML = `
       <div class="deck-stage">
         <div class="deck-stage-head">
-          <strong style="font-size:15px;">體檢診斷與換卡建議</strong>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <strong style="font-size:15px;">體檢診斷與換卡建議</strong>
             ${isExp ? `<span class="badge badge-emerald tabular">${curExpLabel} · ${current.expectedSparks.toFixed(1)} 顆白因子</span>` : ''}
             <span class="badge badge-cyan tabular">核心 ${current.hitCores.length} / ${coreTotal}</span>
             <span class="badge badge-muted tabular">廣度分 ${current.total} · ${current.coveredSkillCount} 種白技</span>
           </div>
+          <button type="button" id="doctorReportFeedbackBtn" class="btn btn-xs btn-feedback" title="覺得體檢評分或換卡建議怪怪的？一鍵回報">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+            回報體檢建議怪怪的
+          </button>
         </div>
 
         ${draftIssues && draftIssues.length ? `
@@ -1555,6 +1583,18 @@
         </div>
       </div>
     `;
+
+    const docFbBtn = document.getElementById('doctorReportFeedbackBtn');
+    if (docFbBtn) {
+      docFbBtn.addEventListener('click', () => {
+        openFeedbackModal({
+          source: 'doctor',
+          label: '配卡體檢目前卡組',
+          deck: current,
+          swapSuggestions: swapSuggestions.slice(0, 3),
+        });
+      });
+    }
 
     reportEl.querySelectorAll('.apply-swap-btn').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -2463,6 +2503,436 @@
       () => showToast('已複製速覽文字到剪貼簿！'),
       () => showToast('複製失敗，請確認剪貼簿權限')
     );
+  }
+
+  // =========================================================================
+  // One-Click Deck Feedback / Calibration Reporter
+  // =========================================================================
+  const FB_REASONS = [
+    { key: 'swap_better', label: '換掉某張卡會更好' },
+    { key: 'event_unreliable', label: '事件難走完 / 體感差' },
+    { key: 'sp_overload', label: 'SP 太多點不完' },
+    { key: 'stats_weak', label: '屬性不夠 / 跑不贏 G1' },
+    { key: 'skill_overrated', label: '某招技能被高估（難觸發）' },
+    { key: 'skill_missing', label: '必拿核心被漏掉 / 低估' },
+    { key: 'stamina_off', label: '耐力回復太少或太多' },
+    { key: 'good_reference', label: '這組很準（存為參考答案）' },
+  ];
+
+  const fbState = {
+    entry: null,
+    reasons: new Set(),
+    removeIds: new Set(),
+    addIds: [],
+    lastSavedSig: '',
+  };
+
+  function loadFeedbackQueue() {
+    try {
+      const raw = localStorage.getItem(STORAGE_FEEDBACK_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch { return []; }
+  }
+  function saveFeedbackQueue(arr) {
+    try { localStorage.setItem(STORAGE_FEEDBACK_KEY, JSON.stringify(arr)); } catch {}
+  }
+
+  function copyTextSafe(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+    }
+    return fallbackCopy(text);
+  }
+  function fallbackCopy(text) {
+    return new Promise((resolve, reject) => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error('copy_failed'));
+      } catch (err) { reject(err); }
+    });
+  }
+
+  function buildFeedbackPayload() {
+    const entry = fbState.entry;
+    if (!entry || !entry.deck) return null;
+    const deck = entry.deck;
+    const t = state.track;
+    const styleName = { 1: '領頭', 2: '前列', 3: '居中', 4: '後追' }[state.style] || String(state.style);
+    const tName = (E.TRACKS.find(x => x.id === t.trackId) || {}).name || String(t.trackId);
+    const presetObj = E.COURSE_PRESETS.find(p => p.key === state.presetKey);
+    const trackLabel = presetObj ? presetObj.label : `${tName} ${t.groundType === 1 ? '草地' : '沙地'} ${t.distance}m`;
+    const scenObj = E.SCENARIO_PRESETS[state.scenarioKey] || E.SCENARIO_PRESETS.island;
+
+    const cardBrief = (id) => {
+      const c = db.cardById.get(id);
+      return c ? { id: c.id, name: c.name, title: c.title, rarity: c.rarity, type: c.type } : { id };
+    };
+
+    const recommendedDeck = deck.cards.map(ce => {
+      const c = ce.card;
+      const isBorrowed = Boolean(deck.borrowedIds && deck.borrowedIds.includes(c.id));
+      const chosenGoldBranch = ce.chosenGoldBranch || (deck.chosenBranches && deck.chosenBranches[c.id]) || null;
+      return {
+        id: c.id,
+        name: c.name,
+        title: c.title,
+        rarity: c.rarity,
+        type: c.type,
+        lb: c.activeLb != null ? c.activeLb : getCardLb(c.id),
+        borrowed: isBorrowed,
+        ...(chosenGoldBranch ? { chosenGoldBranch } : {}),
+      };
+    });
+
+    const reasonKeys = Array.from(fbState.reasons);
+    const reasonLabels = reasonKeys.map(k => (FB_REASONS.find(r => r.key === k) || {}).label || k);
+    const removeCards = Array.from(fbState.removeIds).map(cardBrief);
+    const preferCards = fbState.addIds.map(cardBrief);
+    const note = (document.getElementById('fbNoteInput').value || '').trim();
+
+    const payload = {
+      schema: 'umaspark-feedback-v1',
+      ts: new Date().toISOString(),
+      source: entry.source || 'recommend',
+      sourceLabel: entry.label || '',
+      context: {
+        presetKey: state.presetKey,
+        trackLabel,
+        track: {
+          trackId: t.trackId,
+          groundType: t.groundType,
+          distance: t.distance,
+          rotation: t.rotation,
+          season: t.season,
+          weather: t.weather,
+          groundCond: t.groundCond,
+          downhillZone: t.downhillZone,
+          uphillZone: t.uphillZone,
+          lateStartZone: t.lateStartZone,
+          lateToFinalCorner: t.lateToFinalCorner,
+          finalCornerRemain: t.finalCornerRemain,
+          isNight: Boolean(t.isNight),
+          isStraightCourse: Boolean(t.isStraightCourse),
+        },
+        style: state.style,
+        styleName,
+        staminaMode: state.staminaMode,
+        scenarioKey: state.scenarioKey,
+        spBudget: state.customSpBudget || scenObj.spBudgetBase,
+        valuationMode: state.valuationMode,
+        objectiveMode: state.objectiveMode,
+        useBox: state.useBox,
+        ownedCount: ownedCardIds.size,
+        allowBorrow: state.allowBorrow,
+        allowSR: state.allowSR,
+        friendCardId: state.friendCardId || null,
+        excludeCharaNames: state.excludeCharaNames.slice(),
+        innatePresetKey: state.innatePresetKey,
+        innateSkills: state.innateSkills.slice(),
+        pinnedSkills: state.pinnedSkills.slice(),
+        missingCardIds: Array.from(missingCardIds),
+      },
+      recommendedDeck,
+      metrics: {
+        expectedValue: deck.expectedValue != null ? Number(deck.expectedValue.toFixed(3)) : null,
+        expectedSparks: deck.expectedSparks != null ? Number(deck.expectedSparks.toFixed(2)) : null,
+        spSpent: deck.spSpent != null ? deck.spSpent : null,
+        spBudget: deck.spBudget != null ? deck.spBudget : null,
+        hitCoreCount: deck.hitCores ? deck.hitCores.length : 0,
+        missCores: deck.missCores ? deck.missCores.map(s => s.name) : [],
+      },
+      feedback: {
+        reasons: reasonKeys,
+        reasonLabels,
+        removeCards,
+        preferCards,
+        note,
+      },
+    };
+
+    if (entry.swapSuggestions && entry.swapSuggestions.length) {
+      payload.doctorTopSwaps = entry.swapSuggestions.map(sw => ({
+        slot: sw.slotIndex + 1,
+        fromId: sw.from.card.id,
+        fromName: sw.from.card.name,
+        toId: sw.to.card.id,
+        toName: sw.to.card.name,
+        delta: Number(sw.delta.toFixed(3)),
+      }));
+    }
+    return payload;
+  }
+
+  function formatFeedbackText(p) {
+    const ctx = p.context;
+    const deckStr = p.recommendedDeck.map(c => {
+      const lbStr = c.borrowed ? '借' : (c.lb < 4 ? LB_LABELS[c.lb] : '滿破');
+      return `${c.name}[${c.title}](${c.id}/${lbStr})`;
+    }).join('、');
+
+    const lines = [
+      `【UmaSpark 演算法校準回報】`,
+      `賽道：${ctx.trackLabel}｜腳質：${ctx.styleName}｜劇本：${ctx.scenarioKey}(${ctx.spBudget}SP)｜模式：${ctx.valuationMode}/${ctx.objectiveMode}`,
+      `來源：${p.sourceLabel}｜卡池：${ctx.useBox ? `我的卡庫(${ctx.ownedCount}張)` : '全卡池'}${ctx.excludeCharaNames.length ? `｜排除：${ctx.excludeCharaNames.join('/')}` : ''}`,
+      `目前卡組：${deckStr}`,
+    ];
+    if (p.feedback.reasonLabels.length) lines.push(`問題類型：${p.feedback.reasonLabels.join('、')}`);
+    if (p.feedback.removeCards.length) lines.push(`不建議帶：${p.feedback.removeCards.map(c => `${c.name}[${c.title}](${c.id})`).join('、')}`);
+    if (p.feedback.preferCards.length) lines.push(`建議改帶：${p.feedback.preferCards.map(c => `${c.name}[${c.title}](${c.id})`).join('、')}`);
+    if (p.feedback.note) lines.push(`補充說明：${p.feedback.note}`);
+    lines.push('```json');
+    lines.push(JSON.stringify(p));
+    lines.push('```');
+    return lines.join('\n');
+  }
+
+  function renderFeedbackHistoryBar() {
+    const bar = document.getElementById('fbHistoryBar');
+    const txt = document.getElementById('fbHistoryText');
+    const q = loadFeedbackQueue();
+    if (!q.length) {
+      bar.classList.add('hidden');
+      return;
+    }
+    bar.classList.remove('hidden');
+    txt.textContent = `本機考題庫已累積 ${q.length} 筆回報（可一次匯出 JSON 批次校準）`;
+  }
+
+  function renderFeedbackReasonPills() {
+    const wrap = document.getElementById('fbReasonPills');
+    wrap.innerHTML = FB_REASONS.map(r => {
+      const act = fbState.reasons.has(r.key);
+      return `<button type="button" class="fb-reason-pill ${act ? 'active' : ''}" data-fb-reason="${esc(r.key)}">${act ? '✓ ' : ''}${esc(r.label)}</button>`;
+    }).join('');
+    wrap.querySelectorAll('[data-fb-reason]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const k = btn.dataset.fbReason;
+        if (fbState.reasons.has(k)) fbState.reasons.delete(k);
+        else fbState.reasons.add(k);
+        renderFeedbackReasonPills();
+      });
+    });
+  }
+
+  function renderFeedbackDeckChips() {
+    const wrap = document.getElementById('fbDeckCardChips');
+    if (!fbState.entry || !fbState.entry.deck) { wrap.innerHTML = ''; return; }
+    const deck = fbState.entry.deck;
+    wrap.innerHTML = deck.cards.map(ce => {
+      const c = ce.card;
+      const bad = fbState.removeIds.has(c.id);
+      const borrowed = deck.borrowedIds && deck.borrowedIds.includes(c.id);
+      return `
+        <button type="button" class="fb-card-chip ${bad ? 'selected-bad' : ''}" data-fb-remove="${esc(c.id)}">
+          <img referrerpolicy="no-referrer" src="${cardThumbUrl(c.id)}" alt="${esc(c.name)}" />
+          <div class="fb-card-chip-meta">
+            <div class="fb-card-chip-name">${bad ? '✕ ' : ''}${esc(c.name)}</div>
+            <div class="fb-card-chip-sub">${esc(c.title)}${borrowed ? ' · 借' : ''}</div>
+          </div>
+        </button>
+      `;
+    }).join('');
+    wrap.querySelectorAll('[data-fb-remove]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.fbRemove;
+        if (fbState.removeIds.has(id)) fbState.removeIds.delete(id);
+        else {
+          fbState.removeIds.add(id);
+          fbState.reasons.add('swap_better');
+          renderFeedbackReasonPills();
+        }
+        renderFeedbackDeckChips();
+      });
+    });
+  }
+
+  function renderFeedbackBetterSelected() {
+    const wrap = document.getElementById('fbBetterSelected');
+    wrap.innerHTML = fbState.addIds.map(id => {
+      const c = db.cardById.get(id);
+      if (!c) return '';
+      return `
+        <button type="button" class="fb-better-pill" data-fb-unadd="${esc(c.id)}" title="點擊移除">
+          <img referrerpolicy="no-referrer" src="${cardThumbUrl(c.id)}" alt="${esc(c.name)}" />
+          <span>＋ ${esc(c.name)} [${esc(c.title.slice(0, 6))}]</span>
+          <span style="opacity:0.75;">✕</span>
+        </button>
+      `;
+    }).join('');
+    wrap.querySelectorAll('[data-fb-unadd]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        fbState.addIds = fbState.addIds.filter(x => x !== btn.dataset.fbUnadd);
+        renderFeedbackBetterSelected();
+        renderFeedbackCardSearch();
+      });
+    });
+  }
+
+  function renderFeedbackCardSearch() {
+    const input = document.getElementById('fbCardSearchInput');
+    const resultsEl = document.getElementById('fbCardSearchResults');
+    const q = (input.value || '').trim().toLowerCase();
+    if (!q) {
+      resultsEl.classList.add('hidden');
+      resultsEl.innerHTML = '';
+      return;
+    }
+    const deckIds = new Set((fbState.entry && fbState.entry.deck ? fbState.entry.deck.cards : []).map(ce => ce.card.id));
+    const matches = latestCalc.cardEvals.filter(ce => {
+      const c = ce.card;
+      if (c.rarity === 'R') return false;
+      return `${c.name} ${c.title} ${c.id} ${c.hints.join(' ')} ${c.rawEvents.join(' ')}`.toLowerCase().includes(q);
+    }).slice(0, 14);
+
+    resultsEl.classList.remove('hidden');
+    if (!matches.length) {
+      resultsEl.innerHTML = `<div style="grid-column:1/-1; padding:10px; text-align:center; font-size:12px; color:var(--text-3);">找不到符合「${esc(q)}」的 SSR/SR 支援卡</div>`;
+      return;
+    }
+    resultsEl.innerHTML = matches.map(ce => {
+      const c = ce.card;
+      const picked = fbState.addIds.includes(c.id);
+      const inDeck = deckIds.has(c.id);
+      return `
+        <button type="button" class="fb-card-chip" data-fb-pick-add="${esc(c.id)}" style="${picked ? 'border-color:rgba(16,185,129,0.65);background:var(--emerald-soft);color:#a7f3d0;' : ''}">
+          <img referrerpolicy="no-referrer" src="${cardThumbUrl(c.id)}" alt="${esc(c.name)}" />
+          <div class="fb-card-chip-meta">
+            <div class="fb-card-chip-name">${picked ? '✓ ' : ''}${esc(c.name)} <span style="opacity:0.75;font-weight:500;">${esc(c.rarity)}·${esc(c.type)}</span></div>
+            <div class="fb-card-chip-sub">${esc(c.title)}${inDeck ? '（已在目前牌組）' : ''}</div>
+          </div>
+        </button>
+      `;
+    }).join('');
+    resultsEl.querySelectorAll('[data-fb-pick-add]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.fbPickAdd;
+        if (fbState.addIds.includes(id)) {
+          fbState.addIds = fbState.addIds.filter(x => x !== id);
+        } else {
+          fbState.addIds.push(id);
+          fbState.reasons.add('swap_better');
+          renderFeedbackReasonPills();
+        }
+        input.value = '';
+        renderFeedbackBetterSelected();
+        renderFeedbackCardSearch();
+      });
+    });
+  }
+
+  function savePayloadToQueue(payload) {
+    const sig = JSON.stringify({
+      s: payload.sourceLabel,
+      p: payload.context.presetKey,
+      st: payload.context.style,
+      d: payload.recommendedDeck.map(c => c.id),
+      f: payload.feedback,
+    });
+    const q = loadFeedbackQueue();
+    if (sig !== fbState.lastSavedSig) {
+      q.push(payload);
+      saveFeedbackQueue(q);
+      fbState.lastSavedSig = sig;
+    }
+    renderFeedbackHistoryBar();
+    return q.length;
+  }
+
+  function openFeedbackModal(entry) {
+    fbState.entry = entry;
+    fbState.reasons = new Set();
+    fbState.removeIds = new Set();
+    fbState.addIds = [];
+    fbState.lastSavedSig = '';
+
+    document.getElementById('fbModalTitle').textContent = `回報「${entry.label}」哪裡怪`;
+    document.getElementById('fbNoteInput').value = '';
+    document.getElementById('fbCardSearchInput').value = '';
+    document.getElementById('fbCardSearchResults').classList.add('hidden');
+    document.getElementById('fbCardSearchResults').innerHTML = '';
+
+    const styleName = { 1: '領頭', 2: '前列', 3: '居中', 4: '後追' }[state.style] || '';
+    const scenObj = E.SCENARIO_PRESETS[state.scenarioKey] || E.SCENARIO_PRESETS.island;
+    const sp = state.customSpBudget || scenObj.spBudgetBase;
+    const trackTitle = document.getElementById('ribbonTrackTitle').textContent;
+    document.getElementById('fbContextBar').innerHTML = `
+      <span class="badge badge-cyan">${esc(trackTitle)}</span>
+      <span class="badge badge-muted">${esc(styleName)} · ${esc(scenObj.shortLabel)}(${sp}SP)</span>
+      <span class="badge badge-muted">${state.useBox ? `我的卡庫 (${ownedCardIds.size}張)` : '全卡池'}</span>
+      <span class="badge badge-muted">${state.valuationMode === 'physics' ? '馬身v3' : '經典v2'}</span>
+    `;
+
+    renderFeedbackReasonPills();
+    renderFeedbackDeckChips();
+    renderFeedbackBetterSelected();
+    renderFeedbackHistoryBar();
+    openModal('feedbackModal');
+  }
+
+  function initFeedbackModal() {
+    const modal = document.getElementById('feedbackModal');
+    if (!modal) return;
+    document.getElementById('closeFeedbackModalBtn').addEventListener('click', () => closeModal('feedbackModal'));
+    modal.addEventListener('click', (ev) => { if (ev.target.id === 'feedbackModal') closeModal('feedbackModal'); });
+    document.getElementById('fbCardSearchInput').addEventListener('input', renderFeedbackCardSearch);
+
+    document.getElementById('fbCopyBtn').addEventListener('click', () => {
+      const payload = buildFeedbackPayload();
+      if (!payload) return;
+      const totalSaved = savePayloadToQueue(payload);
+      const text = formatFeedbackText(payload);
+      copyTextSafe(text).then(
+        () => {
+          closeModal('feedbackModal');
+          showToast(`已複製回報內容（並存為第 ${totalSaved} 筆考題），直接貼給開發者即可！`);
+        },
+        () => showToast('複製失敗，請改用「匯出全部考題 JSON」下載')
+      );
+    });
+
+    document.getElementById('fbSaveOnlyBtn').addEventListener('click', () => {
+      const payload = buildFeedbackPayload();
+      if (!payload) return;
+      const totalSaved = savePayloadToQueue(payload);
+      closeModal('feedbackModal');
+      showToast(`已加入考題庫（累計 ${totalSaved} 筆），可隨時一次匯出 JSON`);
+    });
+
+    document.getElementById('fbExportAllBtn').addEventListener('click', () => {
+      const q = loadFeedbackQueue();
+      if (!q.length) { showToast('考題庫目前沒有紀錄'); return; }
+      const blob = new Blob([JSON.stringify({
+        schema: 'umaspark-feedback-bundle-v1',
+        exportedAt: new Date().toISOString(),
+        count: q.length,
+        cases: q,
+      }, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `umaspark_feedback_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      showToast(`已下載 ${q.length} 筆演算法校準考題 JSON！`);
+    });
+
+    document.getElementById('fbClearHistoryBtn').addEventListener('click', () => {
+      if (!confirm('確定清空本機累積的所有回報紀錄嗎？')) return;
+      saveFeedbackQueue([]);
+      fbState.lastSavedSig = '';
+      renderFeedbackHistoryBar();
+      showToast('已清空本機回報紀錄');
+    });
   }
 
   // =========================================================================

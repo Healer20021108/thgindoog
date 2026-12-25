@@ -593,6 +593,60 @@
     </div>
   </div>
 
+  <!-- MODAL 7: One-Click Deck Feedback / Calibration Reporter -->
+  <div id="feedbackModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="一鍵回報牌組問題">
+    <div class="modal-box wide">
+      <div class="modal-head">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <strong id="fbModalTitle">回報這組配卡哪裡怪</strong>
+          <span class="badge badge-amber">演算法校準考題</span>
+        </div>
+        <button id="closeFeedbackModalBtn" class="btn btn-xs btn-ghost" type="button">關閉</button>
+      </div>
+      <div class="modal-body fb-modal-body">
+        <div id="fbContextBar" class="fb-context-bar"></div>
+
+        <div class="fb-section">
+          <div class="fb-label">1. 問題類型（可多選，點一下就好）</div>
+          <div id="fbReasonPills" class="fb-pill-wrap"></div>
+        </div>
+
+        <div class="fb-section">
+          <div class="fb-label">2. 哪張推薦卡不適合？（點選想換掉的卡，可略過）</div>
+          <div id="fbDeckCardChips" class="fb-deck-chips"></div>
+        </div>
+
+        <div class="fb-section">
+          <div class="fb-label">3. 你覺得實戰應該改帶哪張？（選填，搜尋點選）</div>
+          <div id="fbBetterSelected" class="fb-selected-wrap"></div>
+          <input id="fbCardSearchInput" class="input" type="search" placeholder="輸入卡名或稱號搜尋替代卡（例如：玉藻十字、太陽神驥...）" autocomplete="off" />
+          <div id="fbCardSearchResults" class="fb-search-results hidden"></div>
+        </div>
+
+        <div class="fb-section">
+          <div class="fb-label">4. 一句話補充原因（選填）</div>
+          <textarea id="fbNoteInput" class="input fb-textarea" rows="2" placeholder="例：這場前列太擠搶不到 1-3 位；或這張卡事件常斷、SP 點不完..."></textarea>
+        </div>
+
+        <div id="fbHistoryBar" class="fb-history-bar hidden">
+          <span id="fbHistoryText" style="font-size:12px; color:var(--text-2);" class="tabular"></span>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button id="fbExportAllBtn" class="btn btn-xs btn-secondary" type="button">匯出全部考題 JSON</button>
+            <button id="fbClearHistoryBtn" class="btn btn-xs btn-ghost" type="button">清空紀錄</button>
+          </div>
+        </div>
+
+        <div class="fb-footer-bar">
+          <div style="font-size:11.5px; color:var(--text-3);">會自動帶入賽道、卡組、突破數與條件，直接貼到對話即可幫演算法對答案</div>
+          <div class="fb-footer-actions">
+            <button id="fbSaveOnlyBtn" class="btn btn-secondary btn-sm" type="button">加入考題庫</button>
+            <button id="fbCopyBtn" class="btn btn-primary" type="button">一鍵複製回報內容</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- First-Time Interactive Spotlight Tour -->
   <div id="tourLayer" class="tour-layer hidden" role="dialog" aria-modal="true" aria-label="初次使用導覽">
     <div id="tourShield" class="tour-click-shield"></div>
