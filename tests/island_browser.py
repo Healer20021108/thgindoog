@@ -1,5 +1,6 @@
 """Run with Python Playwright and Chromium. No game or network required."""
 import json
+import subprocess
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -103,6 +104,30 @@ with sync_playwright() as pw:
     assert report['turn']['trains'][2]['pt']==28
     page.click('#reportForget')
     assert not page.is_visible('#reportFiles')
+    # A failed send must preserve the exact snapshot, not read the next frame on retry.
+    page.evaluate("""() => {
+      window.sent=[];
+      window.IslandDelivery={destination:()=> '測試收件區',send:async snapshot=>{
+        sent.push([snapshot.attach,snapshot.report.capture.reviewed.heads]);
+        if(sent.length===1) throw new Error('offline');
+        return 'TEST-123';
+      }};
+      dispatchEvent(new Event('reportdestination'));
+    }""")
+    page.click('#reportCopy')
+    page.wait_for_selector('#reportRetry')
+    page.fill('#read-heads','2')
+    page.click('#reportRetry')
+    assert 'TEST-123' in page.inner_text('#reportStatus')
+    assert page.evaluate('sent')==[[False,'3'],[False,'3']]
+    page.check('#reportImage')
+    page.click('#reportCopy')
+    page.wait_for_function("sent.length===3")
+    assert page.evaluate("sent[2]")==[True,'2']
+    page.evaluate("""() => {
+      delete window.IslandDelivery;
+      dispatchEvent(new Event('reportdestination'));
+    }""")
     page.click('#apply')
     assert page.input_value('#i-toTicket')==''
     page.check('#award')
@@ -180,4 +205,65 @@ with sync_playwright() as pw:
     assert page.url.endswith('island.html')
     assert not errors,errors
     print('Navigation and history passed')
+    # Run the production delivery adapter with local assets and an intercepted relay.
+    from urllib.parse import urlsplit
+    sent=[]
+    endpoint='https://umaspark-island-reports.test.workers.dev/reports'
+    def intercept(route):
+        req=route.request
+        if req.url==endpoint:
+            h={'Access-Control-Allow-Origin':'https://healer20021108.github.io',
+               'Access-Control-Allow-Methods':'POST','Access-Control-Allow-Headers':'Content-Type'}
+            if req.method=='OPTIONS':
+                return route.fulfill(status=204,headers=h)
+            sent.append(req.post_data_json)
+            return route.fulfill(status=201,headers=h,json={'ok':True,'id':'abc012def012'})
+        name=Path(urlsplit(req.url).path).name
+        if name=='island.html':
+            import re
+            html=re.sub(r'data-endpoint="[^"]*"',f'data-endpoint="{endpoint}"',(root/name).read_text(encoding='utf8'))
+            return route.fulfill(content_type='text/html; charset=utf-8',body=html)
+        if name.startswith('island') or name=='styles.css':
+            return route.fulfill(path=root/name)
+        route.abort()
+    page.route('**/*',intercept)
+    page.goto('https://healer20021108.github.io/thgindoog/island.html')
+    page.click('#demo')
+    page.click('#capture summary')
+    page.set_input_files('#file',{'name':'game.png','mimeType':'image/png','buffer':base64.b64decode(raw)})
+    page.wait_for_selector('#apply')
+    assert not sent
+    for attach in [False,True]:
+        if attach:
+            page.check('#reportImage')
+        page.click('#reportCopy')
+        page.wait_for_function("document.querySelector('#reportStatus').textContent.includes('abc012def012')")
+        assert bool(sent[-1]['capture']['frame'])==attach
+        assert 'note' not in sent[-1]['turn'] and 'course' not in sent[-1]['turn']
+        assert sent[-1]['capture']['raw']['stats'][0]==835
+    assert len(sent)==2 and not errors,errors
+    # Validate the real browser payload against the deployed module's schema with a fake repository.
+    subprocess.run(['node','--input-type=module','-e',"""
+        import {handle} from './feedback/worker.mjs';
+        import assert from 'node:assert/strict';
+        import {readFileSync} from 'node:fs';
+        const repo='Healer20021108/umaspark-reports';
+        for(const sample of JSON.parse(readFileSync(0,'utf8'))){
+          const body=JSON.stringify(sample);
+          const response=await handle(new Request('https://example.org/reports',{method:'POST',body,
+            headers:{Origin:'https://healer20021108.github.io','Content-Type':'application/json',
+              'Content-Length':String(Buffer.byteLength(body))}}),
+            {INBOX:repo,REPORT_TOKEN:'fixture',SUBMISSIONS:{limit:async()=>({success:true})}},
+            async(url,opts)=>{
+              if(opts.method!=='PUT') return Response.json({full_name:repo,private:true,visibility:'private'});
+              const saved=JSON.parse(Buffer.from(JSON.parse(opts.body).content,'base64').toString());
+              assert.equal(saved.capture.frame,sample.capture.frame);
+              assert.equal(saved.capture.raw.stats[0],835);
+              assert.equal(saved.suggestion,sample.suggestion);
+              return new Response(null,{status:201});
+            });
+          assert.equal(response.status,201);
+        }
+    """],cwd=root,input=json.dumps(sent),encoding='utf8',check=True)
+    print('Private delivery, no background uploads and optional crop passed')
     browser.close()

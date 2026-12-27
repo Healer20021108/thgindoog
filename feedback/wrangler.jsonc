@@ -1,0 +1,13 @@
+{
+  "name": "umaspark-island-reports",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": { "INBOX": "Healer20021108/umaspark-reports" },
+  "ratelimits": [
+    { "name": "SUBMISSIONS", "namespace_id": "4274137", "simple": { "limit": 10, "period": 60 } }
+  ]
+}

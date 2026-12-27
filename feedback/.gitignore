@@ -1,0 +1,7 @@
+.wrangler/
+.dev.vars*
+.env*
+worker-configuration.d.ts
+node_modules/
+*.log
+*.local.json

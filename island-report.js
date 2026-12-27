@@ -1,10 +1,21 @@
-// One user gesture copies a readable PNG. Nothing is sent or stored remotely.
+// Capture a single snapshot for the receipt, download and any explicit retry.
 (() => {
   'use strict';
   const $=id=>document.getElementById(id);
   const png=$('reportPng'), status=$('reportStatus'), files=$('reportFiles');
   const buttons=[$('reportCopy'),$('quickReport')];
+  const retry=$('reportRetry');
+  const localHint=$('reportHint').textContent;
+  function refreshDestination() {
+    const label=window.IslandDelivery?.destination();
+    $('reportImageOption').hidden=!label;
+    $('reportHint').textContent=label?'按下後，回合數值、建議與辨識結果會經 Cloudflare 轉送到'+label+'。':localHint;
+    buttons.forEach(b=>b.textContent=label?'送出回報':'一鍵回報');
+  }
   const fmt=n=>n??'—';
+  function busy(value) {
+    for(const button of [...buttons,$('reportImage'),$('reportForget')]) button.disabled=value;
+  }
   const action=id=>Island.actions[id] || (Island.names[id] ? Island.names[id]+'訓練' : '未選');
   const phase={early:'開局',normal:'一般',camp:'暑假／URA'};
   const mood={best:'絕佳',good:'佳',normal:'普通',low:'不佳',bad:'極差'};
@@ -60,19 +71,47 @@
     revision++;
     if(png.hasAttribute('href')) URL.revokeObjectURL(png.href);
     png.removeAttribute('href');
-    last=null;files.hidden=true;status.textContent='';
-    buttons.forEach(b=>b.disabled=false);
+    last=null;files.hidden=true;retry.hidden=true;status.textContent='';
+    busy(false);
   }
-  async function copy() {
+  async function deliver(snapshot) {
+    const id=revision;
+    retry.hidden=true;
+    busy(true);
+    status.textContent='正在傳送回報…';
+    try {
+      const receipt=await IslandDelivery.send(snapshot);
+      if(id===revision) status.textContent='已送達'+snapshot.destination+' · '+receipt+
+        (snapshot.attach?'（含裁切圖）':'（未附畫面）');
+    } catch {
+      if(id!==revision) return;
+      status.textContent='尚未確認送達。請檢查連線和收件設定，或先下載備份。';
+      retry.hidden=false;
+    } finally {
+      if(id===revision) busy(false);
+    }
+  }
+  async function submit() {
     clear();
     const id=revision;
-    buttons.forEach(b=>b.disabled=true);
+    busy(true);
     status.textContent='正在製作回報圖…';
     try {
       const report={schema:'umaspark-island-feedback-v1',createdAt:new Date().toISOString(),
         kind:$('reportKind').value,...IslandReadings.report(),capture:IslandCapture.report()};
       const name='umaspark-turn-'+report.turnNumber+'-'+Date.now();
-      const image=render(report);
+      const destination=window.IslandDelivery?.destination();
+      const attach=!!report.capture && (!destination || $('reportImage').checked);
+      const image=render(attach?report:{...report,capture:null});
+      if(destination) {
+        const blob=await image;
+        if(id!==revision) return;
+        last={report,name,blob,destination,attach};
+        png.href=URL.createObjectURL(blob);png.download=name+'.png';
+        files.hidden=false;
+        await deliver(last);
+        return;
+      }
       // Keep the clipboard call inside the click, even when encoding takes time.
       let copied=false;
       try {
@@ -92,21 +131,25 @@
     } catch {
       if(id===revision) status.textContent='回報圖製作失敗，請重試。';
     } finally {
-      if(id===revision) buttons.forEach(b=>b.disabled=false);
+      if(id===revision) busy(false);
     }
   }
   $('reportData').onclick=()=>{
     if(!last) return;
     const {report,name}=last;
     const capture=report.capture;
-    const data={...report,capture:capture?{...capture,frame:capture.frame.toDataURL('image/png')}:null};
+    const data={...report,capture:capture?{...capture,frame:last.attach===false?null:capture.frame.toDataURL('image/png')}:null};
     const a=document.createElement('a');
     a.download=name+'.json';
     a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
     a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   };
-  $('reportCopy').onclick=copy;
-  $('quickReport').onclick=()=>{copy();$('reportCopy').closest('.report-box').scrollIntoView({block:'center'});};
+  retry.onclick=()=>{if(last && !retry.hidden) deliver(last);};
+  $('reportImage').onchange=clear;
+  $('reportCopy').onclick=submit;
+  $('quickReport').onclick=()=>{submit();$('reportCopy').closest('.report-box').scrollIntoView({block:'center'});};
+  window.addEventListener('reportdestination',()=>{clear();refreshDestination();});
+  refreshDestination();
   $('reportForget').onclick=clear;
   window.addEventListener('pagehide',clear);
   $('capture').addEventListener('nextturn',clear);
