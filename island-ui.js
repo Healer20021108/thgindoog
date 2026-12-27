@@ -170,6 +170,18 @@
     $('capture').dispatchEvent(new Event('turnupdate'));
   }
   window.IslandReadings = {
+    report() {
+      const {turn,history}=session;
+      // Only share game data. Free-text notes and identifying labels stay local.
+      const {note,course,lost,...state}=turn;
+      return structuredClone({
+        turnNumber:history.length+1, turn:state, missedSkill:Boolean(lost?.trim()),
+        previous:history.at(-1)?.action??null,
+        preference:manual && $('actual').value ? $('actual').value : null,
+        advice:I.advise(turn,history), assessment:I.assess(turn),
+        choice:$('choice').textContent, level:$('level').textContent
+      });
+    },
     preview(patch) {
       const t=structuredClone(session.turn);
       for(const [k,v] of Object.entries(patch)) setters.get(k)?.(t,v);
@@ -221,6 +233,7 @@
     }
     $('notice').textContent=demo?'範例為模擬回合。試著把島訓預覽改成 2 人，觀察首選變化。':'';
     $('capture').open=false;
+    $('capture').dispatchEvent(new Event('resetreport'));
     redraw();
   }
   $('demo').onclick=()=>start(true);

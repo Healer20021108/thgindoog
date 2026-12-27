@@ -2,6 +2,16 @@
   'use strict';
   const $=id=>document.getElementById(id);
   const canvas=$('screen'), video=$('video'), ctx=canvas.getContext('2d',{willReadFrequently:true});
+  // Keep one clean, cropped frame paired with its OCR result, before drawing guides.
+  const clean=document.createElement('canvas');
+  clean.width=canvas.width;clean.height=canvas.height;
+  const cleanCtx=clean.getContext('2d');
+  let sample=null;
+  function discardSample() {
+    sample=null;
+    cleanCtx.clearRect(0,0,clean.width,clean.height);
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+  }
   const message=s=>{$('scanStatus').textContent=s;};
   let stream, image, revision=0, timer;
   const fields={};
@@ -36,10 +46,11 @@
   function freeze() {
     clearInterval(timer);timer=null;live.textContent='連續預覽';
   }
-  live.onclick=()=>{
-    if(timer) return freeze();
+  function startPreview() {
+    freeze();
     scan();timer=setInterval(scan,1200);live.textContent='凍結畫面';
-  };
+  }
+  live.onclick=()=>timer?freeze():startPreview();
   $('review').addEventListener('focusin',freeze);
   function stop() {
     revision++;
@@ -47,7 +58,7 @@
     stream?.getTracks().forEach(t=>t.stop());
     stream=null;video.srcObject=null;
     image?.close();image=null;
-    ctx.clearRect(0,0,720,1280);
+    discardSample();
     $('stop').hidden=live.hidden=$('review').hidden=true;
     message('');
   }
@@ -58,8 +69,11 @@
     const [x,y,size]=crop.map(input=>Number(input.value)/100);
     const scale=Math.min(w/720,h/1280)*size;
     const sw=scale*720, sh=scale*1280;
+    discardSample();
     ctx.drawImage(src,(w-sw)*x,(h-sh)*y,sw,sh,0,0,720,1280);
     const data=IslandVision.read(canvas);
+    cleanCtx.drawImage(canvas,0,0);
+    sample={at:new Date().toISOString(),source:stream?'stream':'image',raw:data,crop:[x,y,size]};
     $('award').checked=false;
     for(const [id,input] of Object.entries(fields)) {
       if(id.startsWith('stats-')) input.value=data.stats[id.at(-1)]??'';
@@ -97,7 +111,7 @@
       s.getVideoTracks()[0].onended=()=>{if(id===revision)stop();};
       $('stop').hidden=false;video.srcObject=s;
       await video.play();
-      if(id===revision) scan();
+      if(id===revision) startPreview();
     } catch {if(id===revision) {stop();message('未啟用視窗分享，可改用截圖或手填。');}}
   };
   $('stop').onclick=stop;$('rescan').onclick=scan;
@@ -134,9 +148,20 @@
   $('capture').addEventListener('nextturn',()=>{
     if(!stream) return stop();
     freeze();
+    discardSample();
     $('review').hidden=true;
     message('視窗仍分享中。切到新回合的訓練畫面後，按連續預覽。');
   });
+  window.IslandCapture={
+    report() {
+      if(!sample || !$('capture').open || $('review').hidden) return null;
+      const frame=clean.cloneNode(false);
+      frame.getContext('2d').drawImage(clean,0,0);
+      return {...sample,frame,slot:$('slot').value,preview:$('previewChoice').textContent,
+        reviewed:Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,input.value])),
+        ticketConfirmed:$('award').checked};
+    }
+  };
   $('apply').onclick=()=>{
     freeze();
     const patch=readings(true);

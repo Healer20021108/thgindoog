@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#090d16">
 <title>無人島戰馬助手 · UmaSpark</title>
 <link rel="stylesheet" href="styles.css">
-<link rel="stylesheet" href="island.css">
+  <link rel="stylesheet" href="island.css?v=2">
 </head>
 <body class="coach">
 <header><div class="wrap bar">
@@ -29,6 +29,21 @@
         <label>實際行動<select id="actual"></select></label>
         <div class="row"><button id="save" class="btn btn-primary">記錄並進入下一回合</button><button id="undo" class="btn btn-secondary">撤銷</button></div>
         <small id="memory"></small>
+        <div class="report-box">
+          <div class="report-actions">
+            <select id="reportKind" aria-label="回報類型">
+              <option>回合問題</option><option>建議不合理</option><option>辨識錯誤</option><option>達標評估有誤</option><option>操作異常</option>
+            </select>
+            <button id="reportCopy" class="btn" aria-describedby="reportHint">一鍵回報</button>
+          </div>
+          <small id="reportHint">複製回合與建議圖，有預覽時附裁切畫面。請貼給開發者，不會自動傳送。</small>
+          <div id="reportStatus" role="status"></div>
+          <div id="reportFiles" hidden>
+            <a id="reportPng" download>下載回報圖</a>
+            <button class="btn btn-ghost" id="reportData">下載回報 JSON</button>
+            <button class="btn btn-ghost" id="reportForget">清除</button>
+          </div>
+        </div>
       </section>
       <section class="panel">
         <div class="bar"><h2>達標評估</h2><a href="#goals">設定目標</a></div>
@@ -38,10 +53,10 @@
       </section>
     </aside>
     <div class="stack">
-      <a id="jump" href="#recommendation"></a>
+      <div class="quick-coach"><a id="jump" href="#recommendation"></a><button class="btn" id="quickReport">一鍵回報</button></div>
       <details class="panel" id="capture">
         <summary>讀取遊戲畫面 <span class="tag">實驗版</span></summary>
-        <p>使用直式訓練畫面，請裁掉視窗邊框。可選擇分享遊戲視窗或載入截圖。影像僅在本機處理，關閉此區會停止擷取。</p>
+        <p>請只分享遊戲視窗，分享後自動連續預覽。回報會附上目前預覽的裁切畫面，請先確認沒有私人資訊。關閉此區會停止擷取。</p>
         <div class="row"><button class="btn btn-secondary" id="share">分享視窗</button><button class="btn btn-secondary" id="upload">選擇截圖</button><input hidden type="file" id="file" accept="image/png,image/jpeg,image/webp"><button class="btn btn-ghost" id="stop" hidden>停止擷取</button></div>
         <video muted playsinline hidden id="video"></video>
         <p id="scanStatus" role="status"></p>
@@ -54,7 +69,7 @@
             <label class="check"><input type="checkbox" id="award">已確認下一個建設獎勵是島訓券，帶入差額</label>
             <label>目前預覽<select id="slot"></select></label>
             <div class="row"><button class="btn btn-secondary" id="rescan">重新辨識</button><button class="btn btn-primary" id="apply">套用非空欄位</button></div>
-            <small>分享時按「連續預覽」每 1.2 秒讀取一格，點欄位可凍結。幹勁僅試辨絕佳，未辨識的欄位請手填。請自行選擇訓練種類。</small>
+            <small>分享時每 1.2 秒更新預覽，點欄位可凍結。切換回合或凍結後，按「連續預覽」恢復。幹勁僅試辨絕佳，未辨識的欄位請手填。請自行選擇訓練種類。</small>
           </div>
         </div>
       </details>
@@ -101,5 +116,6 @@
   </div>
 </main>
 <script src="island.js"></script><script src="island-vision.js"></script>
-<script src="island-ui.js"></script><script src="island-capture.js"></script>
+<script src="island-ui.js?v=2"></script><script src="island-capture.js?v=2"></script>
+<script src="island-report.js"></script>
 </body></html>

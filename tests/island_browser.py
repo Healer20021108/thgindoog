@@ -1,4 +1,5 @@
 """Run with Python Playwright and Chromium. No game or network required."""
+import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -40,6 +41,24 @@ with sync_playwright() as pw:
     page.click("#demo",timeout=2000)
     assert '島訓' in page.inner_text('#choice')
     page.select_option('#actual','race')
+    # Simulate OS clipboard permission without disturbing the real clipboard.
+    clipboard_stub="""() => {
+      Object.defineProperty(navigator,'clipboard',{value:{
+        write:async ([item])=>{window.copied=await item.getType('image/png')}
+      }});
+    }"""
+    page.evaluate(clipboard_stub)
+    page.add_init_script("("+clipboard_stub+")()")
+    page.click('#reportCopy')
+    page.wait_for_function("window.copied?.type==='image/png'")
+    assert '未附畫面' in page.inner_text('#reportStatus')
+    assert page.input_value('#actual')=='race'
+    with page.expect_download() as download:
+        page.click('#reportData')
+    report=json.loads(download.value.path().read_text(encoding='utf-8'))
+    assert report['capture'] is None and report['preference']=='race'
+    assert report['advice']['best']['id']=='island'
+    assert 'note' not in report['turn']
     page.click('#save')
     page.reload()
     assert '參賽' in page.inner_text('#log')
@@ -64,6 +83,26 @@ with sync_playwright() as pw:
     page.fill('#read-buildGap','98')
     assert '力量訓練' in page.inner_text('#previewChoice')
     assert page.input_value('#i-trains-2-pt')=='28'
+    page.select_option('#reportKind',label='辨識錯誤')
+    page.click('#reportCopy')
+    page.wait_for_selector('#reportData')
+    assert '已附預覽畫面' in page.inner_text('#reportStatus')
+    assert page.evaluate("""async () => {
+      const img=await createImageBitmap(copied);
+      return img.width===1560 && img.height===1280
+    }""")
+    page.fill('#read-heads','3')
+    with page.expect_download() as download:
+        page.click('#reportData')
+    report=json.loads(download.value.path().read_text(encoding='utf-8'))
+    cap=report['capture']
+    assert report['kind']=='辨識錯誤' and report['preference'] is None
+    assert cap['raw']['stats'][0]==835 and cap['raw']['heads'] is None
+    assert cap['reviewed']['heads']=='4' and cap['slot']=='2'
+    assert cap['frame'].startswith('data:image/png;base64,')
+    assert report['turn']['trains'][2]['pt']==28
+    page.click('#reportForget')
+    assert not page.is_visible('#reportFiles')
     page.click('#apply')
     assert page.input_value('#i-toTicket')==''
     page.check('#award')
@@ -96,7 +135,7 @@ with sync_playwright() as pw:
     }""")
     page.click('#share')
     page.wait_for_function("document.querySelector('#read-stat0').value==='828'")
-    page.get_by_text('連續預覽',exact=True).click()
+    assert page.get_by_text('凍結畫面',exact=True).is_visible()
     page.evaluate("window.repaint=setInterval(()=>paint('628'),100)")
     try:
         page.wait_for_function("document.querySelector('#read-stat0').value==='628'")
@@ -106,8 +145,27 @@ with sync_playwright() as pw:
     finally:
         page.evaluate("clearInterval(repaint)")
     assert page.input_value('#i-stats-0')=='835'
+    page.set_viewport_size({'width':375,'height':812})
+    page.click('#quickReport')
+    page.wait_for_selector('#reportData')
+    with page.expect_download() as download:
+        page.click('#reportData')
+    saved=json.loads(download.value.path().read_text(encoding='utf-8'))
+    assert saved['capture']['raw']['stats'][0]==628
+    assert saved['capture']['source']=='stream' and saved['turn']['stats'][0]==835
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     page.click('#capture summary')
     page.wait_for_function("track.readyState==='ended'")
+    page.evaluate("() => {navigator.clipboard.write=async()=>{throw Error('denied')}}")
+    with page.expect_download() as download:
+        page.click('#reportCopy')
+    assert download.value.suggested_filename.endswith('.png')
+    assert download.value.path().read_bytes()[:8]==bytes.fromhex('89504e470d0a1a0a')
+    assert '未附畫面' in page.inner_text('#reportStatus')
+    assert '下載' in page.inner_text('#reportStatus')
+    page.click('#save')
+    assert not page.is_visible('#reportFiles')
+    print('One-click report, frozen screen data and PNG fallback passed')
     print('Capture review and stream shutdown passed')
     page.goto((root/'index.html').as_uri())
     page.evaluate("localStorage.setItem('umaspark_tour_done_v1','1')")

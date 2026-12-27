@@ -73,7 +73,16 @@ summary:hover,details[open]>summary {color:var(--mint)}
 #log {max-height:420px;overflow:auto}
 .rule {display:grid;grid-template-columns:72px auto;align-items:baseline;padding:10px 0;border-top:1px solid var(--border)}
 .rule a {font-variant-numeric:tabular-nums}
-#jump {display:none}
+.quick-coach {display:none}
+.report-box {border-top:1px solid var(--border-strong);margin-top:14px;padding-top:14px}
+.report-actions {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-bottom:7px}
+.report-actions select {margin:0;font-size:14px}
+#quickReport,#reportCopy {background:#fcd279;color:#362205;font-weight:750}
+#quickReport:hover,#reportCopy:hover {background:#ffe2a5}
+#reportStatus {color:var(--mint);font-size:14px}
+#reportStatus:not(:empty) {margin-top:8px}
+#reportFiles {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#reportFiles .btn {font-size:13px;padding:0 7px}
 @media(max-width:960px) {
   .workspace {grid-template-columns:minmax(0,1fr) 290px;gap:12px}
   .panel {padding:14px}
@@ -84,7 +93,10 @@ summary:hover,details[open]>summary {color:var(--mint)}
 @media(max-width:800px) {
   .workspace {display:flex;flex-direction:column;align-items:stretch}
   aside {display:contents}
-  #jump {display:flex;justify-content:center;position:sticky;top:0;z-index:2;background:#11352f;border:1px solid #266a60;border-radius:10px;padding:4px 8px}
+  .quick-coach {display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:2;background:#11352f;border:1px solid #266a60;border-radius:10px;padding:3px 6px;gap:6px}
+  #jump {font-size:13px;min-width:0}
+  #quickReport {padding-inline:10px}
+  .report-box {scroll-margin-top:64px}
   .panel {scroll-margin-top:52px}
   aside .panel:not(.pick) {order:2}
   .stack {display:contents}
