@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#090d16">
+<title>無人島戰馬助手 · UmaSpark</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="island.css">
+</head>
+<body class="coach">
+<header><div class="wrap bar">
+  <a href="index.html" class="home"><span class="brand-mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg></span>UmaSpark <small>回配卡</small></a>
+  <div class="row"><a href="#library">規則庫</a><a href="#archive">回合紀錄</a></div>
+</div></header>
+<main class="wrap">
+  <div class="bar intro">
+    <div><h1>無人島戰馬助手</h1><p>手動填入或讀取訓練畫面，逐格比較本回合的選擇。</p></div>
+    <div class="row"><button id="demo" class="btn btn-secondary">試用範例</button><button id="reset" class="btn btn-ghost">新育成</button></div>
+  </div>
+  <p id="notice" role="status"></p>
+  <div class="workspace">
+    <aside>
+      <section class="panel pick" id="recommendation">
+        <div class="bar"><span id="turn" class="tag"></span><a id="source" target="_blank" rel="noopener"></a></div>
+        <div aria-live="polite"><h2 id="choice"></h2><p id="why"></p></div>
+        <div id="others"></div>
+        <div id="alerts"></div>
+        <label>實際行動<select id="actual"></select></label>
+        <div class="row"><button id="save" class="btn btn-primary">記錄並進入下一回合</button><button id="undo" class="btn btn-secondary">撤銷</button></div>
+        <small id="memory"></small>
+      </section>
+      <section class="panel">
+        <div class="bar"><h2>達標評估</h2><a href="#goals">設定目標</a></div>
+        <h3 id="level"></h3>
+        <div id="progress"></div>
+        <small>依自訂上限估算。未計入未來隨機事件，不會自動放棄育成。</small>
+      </section>
+    </aside>
+    <div class="stack">
+      <a id="jump" href="#recommendation"></a>
+      <details class="panel" id="capture">
+        <summary>讀取遊戲畫面 <span class="tag">實驗版</span></summary>
+        <p>使用直式訓練畫面，請裁掉視窗邊框。可選擇分享遊戲視窗或載入截圖。影像僅在本機處理，關閉此區會停止擷取。</p>
+        <div class="row"><button class="btn btn-secondary" id="share">分享視窗</button><button class="btn btn-secondary" id="upload">選擇截圖</button><input hidden type="file" id="file" accept="image/png,image/jpeg,image/webp"><button class="btn btn-ghost" id="stop" hidden>停止擷取</button></div>
+        <video muted playsinline hidden id="video"></video>
+        <p id="scanStatus" role="status"></p>
+        <div id="review" hidden>
+          <div><div class="readout"><canvas width="720" height="1280" id="screen"></canvas><p id="previewChoice"></p></div></div>
+          <div>
+            <p>調整裁切範圍，讓綠框對準五維與技能點。對照畫面修正，再套用到目前選取的訓練。</p>
+            <div class="fields three" id="crop"></div>
+            <div class="fields three" id="readings"></div>
+            <label class="check"><input type="checkbox" id="award">已確認下一個建設獎勵是島訓券，帶入差額</label>
+            <label>目前預覽<select id="slot"></select></label>
+            <div class="row"><button class="btn btn-secondary" id="rescan">重新辨識</button><button class="btn btn-primary" id="apply">套用非空欄位</button></div>
+            <small>分享時按「連續預覽」每 1.2 秒讀取一格，點欄位可凍結。幹勁僅試辨絕佳，未辨識的欄位請手填。請自行選擇訓練種類。</small>
+          </div>
+        </div>
+      </details>
+      <section class="panel">
+        <h2>本回合狀態</h2><div id="state" class="fields"></div>
+        <div class="row checks" id="flags"></div>
+        <details><summary>取券進度與風險偏好</summary>
+          <div id="timing" class="fields"></div>
+          <small>填齊取券差額、期限和每練點數才會估算是否需要趕進度。期限含本回合。</small>
+          <div id="facilities" class="fields three"></div>
+          <small>設施等級會隨回合保存，升級後自行修改。選格時以遊戲顯示的收益為準。</small>
+        </details>
+      </section>
+      <section class="panel">
+        <div class="bar"><h2>比較訓練</h2><button id="clear" class="btn btn-ghost">清空訓練</button></div>
+        <p>只填看過的格子。主屬性填該項增量，其他填其餘四項增量的總和。</p>
+        <div id="grid"></div>
+        <details><summary>開局情誼與建設順序</summary>
+          <p>勾選先建的設施。各格填尚需拉情誼的人數，僅開局加權。</p>
+          <div class="fields five" id="bond"></div>
+        </details>
+      </section>
+      <section class="panel" id="goals">
+        <h2>五維與技能點</h2>
+        <p>填入現值、目標與每回合可增加的上限。上限由你估計，留空只顯示差距。</p>
+        <div id="stats"></div>
+        <div class="fields" id="more"></div>
+        <small>累積 Pt 會加回已花的點數。影片的 7000 Pt 是阪神 2200m 參考值。</small>
+      </section>
+      <section class="panel" id="archive">
+        <div class="bar"><h2>回合紀錄</h2><button class="btn btn-secondary" id="export">匯出 JSON</button></div>
+        <p>保存在這台裝置的瀏覽器，僅記錄數值和選擇。新育成前可先匯出。</p><div id="log"></div>
+      </section>
+      <section class="panel" id="library">
+        <h2>無人島育成規則庫</h2>
+        <p>依茶巴的阪神 2200m 示範與字幕整理。點時間可回看原片。數字門檻需依配卡和賽道調整。</p>
+        <details><summary>助手如何排序</summary>
+          <p>先看目標賽、溢券與三人島訓，再考慮取券期限。暑假及 URA 只比訓練。每格依人數、技能點、屬性收益、目標差距、情誼與靈感加分，依失敗率扣分。低體力提高休息及外出順位，剛出賽則避免連賽。</p>
+          <p>權重、低體力與風險預設值屬助手試算，未填失敗率暫以 5% 計算，其他空白收益不加分。未填格不參與比較。</p>
+        </details>
+        <div id="rules"></div>
+      </section>
+    </div>
+  </div>
+</main>
+<script src="island.js"></script><script src="island-vision.js"></script>
+<script src="island-ui.js"></script><script src="island-capture.js"></script>
+</body></html>

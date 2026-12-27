@@ -1234,6 +1234,15 @@ button:focus-visible, input:focus-visible, select:focus-visible {
    ========================================================================= */
 .btn-label-mobile { display: none; }
 .mobile-bottom-nav { display: none; }
+.coach-link { text-decoration:none; color:#6ee7b7; }
+.coach-mobile { display:flex; flex-direction:column; gap:3px; justify-content:center; align-items:center; font-size:11px; font-weight:700; }
+@media (min-width:769px) and (max-width:1099px) {
+  .topbar-inner {gap:8px;padding-inline:12px}
+  .topbar .nav-tab {padding-inline:8px}
+  .topbar .btn-label-desktop {display:none}
+  .topbar .btn-label-mobile {display:inline}
+  .topbar .topbar-icon-btn {padding-inline:7px}
+}
 .mobile-back-list-bar { display: none; }
 
 .deck-toolbar-controls {
@@ -1332,6 +1341,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
     flex-wrap: nowrap;
   }
   .topbar .nav-tabs { display: none; }
+  .topbar .coach-link { display:none; }
   .brand { gap: 8px; min-width: 0; }
   .brand-mark { width: 30px; height: 30px; border-radius: 8px; }
   .brand-title { font-size: 14px; white-space: nowrap; }
@@ -1356,7 +1366,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   /* Native App-Style Fixed Bottom Tab Bar with Safe-Area Support */
   .mobile-bottom-nav {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     position: fixed;
     left: 0;
     right: 0;
