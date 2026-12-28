@@ -69,13 +69,55 @@ with sync_playwright() as pw:
         assert panel['aligned'] and panel['home']==(i<2),panel
         assert panel['data']['stats']==[139,141,117,117,108,300],panel
         assert panel['data']['energy']==[100,50,50][i],panel
-        assert panel['boxes'][0][1]==[874,902,861][i],panel
+        # Guides hug the digits they read, below the header and above the cap row.
+        for n,left in enumerate([73,187,301,414,527,610]):
+            x,y,w,h,read=panel['boxes'][n]
+            assert read and left-4<=x<=left+4 and 18<=h<=28,panel
+            assert 0<=y-[873,901,860][i]-(11 if n==5 else 0)<=9,panel
         if i<2:
             assert panel['data']['heads'] is None and panel['data']['fail'] is None,panel
-            assert panel['data']['gains']==[None]*6 and len(panel['boxes'])==7,panel
+            assert panel['data']['gains']==[None]*6 and len(panel['boxes'])==12,panel
         else:
             assert panel['data']['heads']==1 and panel['data']['gains'][5]==32,panel
     print("Anchored status panel, title offsets, caps, meter and home/training modes passed")
+    # Regular and island training use different failure labels, which follow the
+    # selected button. Badges, a boosted-gain arrow and specks must not leak in.
+    training=page.evaluate("""() => [[106,57,151,39,21,25],[358,57,151,39,21,25],[68,77,121,34,18,22],[534,77,121,34,18,22]].map(
+      ([center,dy,w,h,label,size])=>{
+        const c=document.createElement('canvas');c.width=720;c.height=1280;
+        const g=c.getContext('2d',{willReadFrequently:true}),y=875;
+        g.fillStyle='#a83048';g.fillRect(0,0,720,1280);
+        g.lineJoin='round';g.lineWidth=8;g.strokeStyle='#fff';g.fillStyle='#ee8a38';
+        g.font='900 28px Arial';g.textAlign='center';
+        for(const [text,x] of [['+26',82],['+8',306],['+28',645]]) {
+          g.strokeText(text,x,y-29);g.fillText(text,x,y-29);
+        }
+        g.fillStyle='#50b0a4';g.fillRect(26,y-26,668,26);
+        g.fillStyle='#fff';g.fillRect(26,y,562,52);g.fillRect(596,y,98,52);
+        [1360,782,993,880,762].forEach((v,i)=>{
+          const x=26+i*111.5;
+          g.textAlign='left';g.fillStyle='#e890a8';g.font='900 38px Arial';g.fillText('B',x+2,y+42);
+          g.textAlign='right';g.fillStyle=v>1200?'#c8963c':'#7a4a30';g.font='bold 27px Arial';g.fillText(v,x+110,y+25);
+          g.font='bold 17px Arial';g.fillText('/'+[1881,1714,1725,1624,1301][i],x+110,y+46);
+        });
+        g.fillStyle='#7a4a30';g.fillRect(100,y+8,6,1);
+        g.textAlign='center';g.font='bold 30px Arial';g.fillText('3165',645,y+36);
+        g.fillStyle='#1e8ce8';g.beginPath();g.roundRect(center-w/2,y+dy,w,h,17);g.fill();
+        g.fillStyle='#fff';g.textAlign='left';g.font=`bold ${label}px sans-serif`;g.fillText('失敗率',center-w*0.44,y+dy+h*0.7);
+        g.textAlign='center';g.font=`bold ${size}px Arial`;g.fillText('12%',center+w*0.23,y+dy+h*0.73);
+        g.fillStyle='#fff';g.fillRect(222,170,316,32);g.fillStyle='#666';g.fillRect(228,175,304,22);
+        g.fillStyle='#4bb4ef';g.fillRect(228,175,152,22);
+        return {center,w,...IslandVision.inspect(c)};
+      })""")
+    for panel in training:
+        data=panel['data']
+        assert data['stats']==[1360,782,993,880,762,3165],panel
+        assert data['caps']==[1881,1714,1725,1624,1301],panel
+        assert data['gains']==[26,None,8,None,None,28],panel
+        assert data['fail']==12 and 48<=data['energy']<=52,panel
+        x,_,w,_,read=panel['boxes'][-1]
+        assert read and panel['center']-4<=x and x+w<=panel['center']+panel['w']/2,panel
+    print("Regular and island labels, maximum energy, badges and gains passed")
     missing=page.evaluate("""() => {
       const c=document.createElement('canvas');c.width=720;c.height=1280;
       const g=c.getContext('2d');
@@ -176,7 +218,9 @@ with sync_playwright() as pw:
       delete window.IslandDelivery;
       dispatchEvent(new Event('reportdestination'));
     }""")
+    page.fill('#read-cap0','840')
     page.click('#apply')
+    assert page.input_value('#i-caps-0')=='840'
     assert page.input_value('#i-toTicket')==''
     page.check('#award')
     page.click('#apply')

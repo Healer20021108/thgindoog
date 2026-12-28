@@ -6,7 +6,7 @@
   const actionLabel=id=>I.actions[id] ?? (training[id] ? training[id]+'訓練' : '未推薦');
   function fresh() {
     return {history:[],turn:{...I.newTurn(),outings:0,low:30,maxFail:10,
-      stats:Array(6).fill(null),targets:[null,null,null,null,null,7000],limits:Array(6).fill(null),
+      stats:Array(6).fill(null),targets:[null,null,null,null,null,7000],limits:Array(6).fill(null),caps:Array(5).fill(null),
       priority:[true,false,true,false,false],spent:0}};
   }
   let session=fresh(), manual=false;
@@ -94,11 +94,14 @@
     field(cell,name,'priority.'+i,'checkbox');
     field(cell,'','trains.'+i+'.bond','number',6,name+'待拉情誼人數');
   });
-  const statLabels=['項目','目前','目標','每回上限'];
+  const statLabels=['項目','目前','能力上限','目標','每回可加'];
   gridRow($('stats'),statLabels);
   I.names.forEach((name,i)=>{
     const row=gridRow($('stats'),[name]);
-    ['stats','targets','limits'].forEach((k,j)=>field(row,'',k+'.'+i,'number',i===5?20000:3000,name+' '+statLabels[j+1]));
+    ['stats','caps','targets','limits'].forEach((k,j)=>{
+      if(k==='caps' && i===5) el('span',row,'—');
+      else field(row,'',k+'.'+i,'number',i===5?20000:3000,name+' '+statLabels[j+1]);
+    });
   });
   field($('more'),'已花 Pt','spent','number',20000);
   field($('more'),'本局賽道／角色','course','text');
@@ -132,7 +135,7 @@
       const meter=el('progress',list);
       meter.max=r.target;meter.value=r.total??0;meter.setAttribute('aria-label',r.name);
       const suffix=r.rate!=null && r.rate>0?' · 每回需 +'+r.rate:'';
-      el('small',list,(r.gap==null?'待補現值':r.gap?'尚差 '+r.gap:'達標')+suffix+(r.state==='risk'?'，超出上限':''),r.state);
+      el('small',list,(r.gap==null?'待補現值':r.gap?'尚差 '+r.gap:'達標')+suffix+(r.state==='risk'?'，超出每回可加':'')+(r.overCap!=null?' · 目標高於能力上限 '+r.overCap:''),r.state);
     }
   }
   function update() {
@@ -218,7 +221,7 @@
     $('capture').dispatchEvent(new Event('nextturn'));
     redraw();
   };
-  $('undo').onclick=()=>{session=I.undo(session);$('capture').dispatchEvent(new Event('nextturn'));redraw();};
+  $('undo').onclick=()=>{session=I.undo(session);session.turn={...fresh().turn,...session.turn};$('capture').dispatchEvent(new Event('nextturn'));redraw();};
   $('clear').onclick=()=>{session.turn.trains=I.newTurn().trains;redraw();};
   function start(demo) {
     if(JSON.stringify(session)!==JSON.stringify(fresh()) && !confirm('會取代目前的數值和回合紀錄，是否繼續？')) return;
@@ -227,7 +230,7 @@
       const t=session.turn;
       Object.assign(t,{phase:'normal',energy:72,mood:'good',tickets:1,used:1,islandHeads:3,outings:3,
         remaining:32,race:true,course:'阪神 2200m',facilities:[3,2,4,2,1,1],
-        stats:[926,739,918,429,701,2629],limits:[45,30,35,30,25,150],
+        stats:[926,739,918,429,701,2629],limits:[45,30,35,30,25,150],caps:[1881,1714,1725,1624,1301],
         targets:[1700,1200,1500,1200,1200,7000],note:'示範用模擬資料'});
       t.trains=[2,1,3,1,2].map((heads,i)=>({heads,pt:[14,12,28,12,19][i],fail:0,gain:[24,15,32,13,21][i],hint:i===2}));
     }

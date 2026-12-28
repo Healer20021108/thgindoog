@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#090d16">
 <title>無人島戰馬助手 · UmaSpark</title>
 <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="island.css?v=2">
+  <link rel="stylesheet" href="island.css?v=3">
 </head>
 <body class="coach">
 <header><div class="wrap bar">
@@ -65,7 +65,7 @@
         <div id="review" hidden>
           <div><div class="readout"><canvas width="720" height="1280" id="screen"></canvas><p id="previewChoice"></p></div></div>
           <div>
-            <p>綠框會跟著能力欄自動定位。主畫面可讀取現值，進入「訓練」後再選擇預覽項目。若綠框偏移，請調整裁切範圍並核對數字。</p>
+            <p>框線會自動貼合遊戲數字：綠色實線已讀取，黃色虛線沒讀到，請手填。主畫面可讀取現值，進入「訓練」後再選擇預覽項目。若框線偏移，請調整裁切範圍並核對數字。</p>
             <div class="fields three" id="crop"></div>
             <div class="fields three" id="readings"></div>
             <label class="check"><input type="checkbox" id="award">已確認下一個建設獎勵是島訓券，帶入差額</label>
@@ -96,7 +96,7 @@
       </section>
       <section class="panel" id="goals">
         <h2>五維與技能點</h2>
-        <p>填入現值、目標與每回合可增加的上限。上限由你估計，留空只顯示差距。</p>
+        <p>能力上限可從遊戲畫面讀取，快到頂時會提醒並降低該訓練的排序。「每回可加」由你估計，留空只顯示差距。</p>
         <div id="stats"></div>
         <div class="fields" id="more"></div>
         <small>累積 Pt 會加回已花的點數。影片的 7000 Pt 是阪神 2200m 參考值。</small>
@@ -117,8 +117,8 @@
     </div>
   </div>
 </main>
-<script src="island.js"></script><script src="island-vision.js?v=3"></script>
-<script src="island-ui.js?v=2"></script><script src="island-capture.js?v=3"></script>
+<script src="island.js?v=2"></script><script src="island-vision.js?v=4"></script>
+<script src="island-ui.js?v=3"></script><script src="island-capture.js?v=4"></script>
 <script src="island-delivery.js" data-endpoint=""></script>
 <script src="island-report.js?v=3"></script>
 </body></html>

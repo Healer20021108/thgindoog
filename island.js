@@ -36,30 +36,41 @@
     const camp = turn.phase === 'camp';
     const early = turn.phase === 'early';
     const warnings = [];
+    let excluded = 0;
     turn.trains.forEach((t,i)=>{
       if (t.heads == null && t.pt == null && t.gain == null && !t.bond) return;
       if (t.fail > (turn.maxFail ?? 10) || t.fail === 100) {
         warnings.push(names[i]+'失敗率 '+t.fail+'%，已排除');
+        excluded++;
         return;
       }
       const why = [];
       const gap = turn.stats?.[i] == null ? 0 : Math.max(0,(turn.targets?.[i] || 0)-turn.stats[i]);
       const bond = early ? (t.bond || 0) * (turn.priority?.[i] ? 16 : 9) : 0;
-      const gain = (t.gain || 0) + (t.extra || 0);
-      const bonus = Math.min(t.gain || 0,gap) * 0.6;
+      // Points past the ability cap are lost. The split of "extra" is unknown.
+      const room = turn.caps?.[i] == null || turn.stats?.[i] == null ? Infinity
+        : Math.max(0,turn.caps[i]-turn.stats[i]);
+      const main = Math.min(t.gain || 0,room);
+      const gain = main + (t.extra || 0);
+      const bonus = Math.min(main,gap) * 0.6;
       const score = (t.heads || 0)*10 + (t.pt || 0)*(camp ? 1.5 : 1)
-        + gain*0.45 + bonus + bond + (t.hint ? 7 : 0) - (t.fail ?? 5)*1.5;
+        + gain*0.45 + bonus + bond + (t.hint ? 7 : 0) - (t.fail ?? 5)*1.5 - (room ? 0 : 20);
       if (t.heads != null) why.push(t.heads+' 人');
       if (t.pt != null) why.push('+'+t.pt+' Pt');
       if (gain) why.push('五維合計 +'+gain);
       if (bonus) why.push('補'+names[i]+'缺口');
       if (bond) why.push((turn.priority?.[i]?'優先設施・':'')+'拉情誼 '+t.bond+' 人');
       if (t.hint) why.push('有靈感');
+      if (!room) {
+        why.push('已達能力上限');
+        warnings.push(names[i]+'已達上限 '+turn.caps[i]+'，再練不會增加'+names[i]);
+      } else if (t.gain > room)
+        warnings.push(names[i]+'距上限只剩 '+room+'，這次會浪費 '+(t.gain-room)+' 點');
       why.push(t.fail == null ? '請確認失敗率' : '失敗率 '+t.fail+'%');
       add(String(i),score,why.join('，'),camp?'camp':early?'bond':'wait');
     });
     const trains = options.slice();
-    const inspected = trains.length + warnings.length;
+    const inspected = trains.length + excluded;
     const low = turn.energy != null && turn.energy <= (turn.low ?? 30);
     const urgent = !camp && turn.toTicket > 0 && turn.build > 0 && turn.deadline > 0 &&
       Math.ceil(turn.toTicket/turn.build) >= turn.deadline;
@@ -147,7 +158,7 @@
       const limit = t.limits?.[i];
       const state = gap == null ? 'unknown' : !gap ? 'met' : n===0 ? 'missed'
         : rate==null || limit==null ? 'unknown' : rate>limit ? 'risk' : 'pace';
-      rows.push({name,total,gap,rate,state,target:t.targets[i]});
+      rows.push({name,total,gap,rate,state,target:t.targets[i],overCap:t.caps?.[i]<t.targets[i]?t.caps[i]:null});
     });
     const level = t.lost?.trim() ? 'blocked' : ['missed','risk','unknown','pace','met']
       .find(k=>rows.some(r=>r.state===k)) || 'unknown';

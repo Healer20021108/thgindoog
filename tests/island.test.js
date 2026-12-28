@@ -93,6 +93,26 @@ test('合宿比較技能點，避開超出可接受失敗率的格子，開局�
   assert.equal(I.advise(turn,[]).best.id,'0');
 });
 
+test('接近能力上限只計有效增量並提醒，到頂後改推其他訓練，上限跨回合保留',()=>{
+  const t=example();
+  Object.assign(t,{phase:'camp',stats:[1870,700,null,null,null,null],caps:[1881,1714,null,null,null]});
+  t.trains[0]={heads:3,pt:20,gain:30,fail:0};
+  t.trains[1]={heads:2,pt:20,gain:20,fail:0};
+  let result=I.advise(t,[]);
+  assert.equal(result.best.id,'0');
+  assert.match(result.warnings.join(),/速度距上限只剩 11，這次會浪費 19 點/);
+  assert.match(result.warnings.join(),/已查看 2 \/ 5 格/);
+  t.stats[0]=1881;
+  result=I.advise(t,[]);
+  assert.equal(result.best.id,'1');
+  assert.match(result.warnings.join(),/速度已達上限 1881/);
+  assert.deepEqual(I.record({turn:t,history:[]},'1').turn.caps,[1881,1714,null,null,null]);
+  delete t.caps;
+  assert.equal(I.advise(t,[]).best.id,'0');
+  Object.assign(t,{caps:[1881],targets:[1900]});
+  assert.equal(I.assess(t).rows[0].overCap,1881);
+});
+
 function example() {
   const turn = I.newTurn();
   Object.assign(turn, { energy:85, phase:'normal', tickets:1, used:1, islandHeads:3, race:true });

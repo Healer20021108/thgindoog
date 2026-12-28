@@ -32,6 +32,7 @@
     fields['stats-'+i]=numeric('readings',name,'stat'+i,i===5?15000:3000);
     if(i<5) $('slot').add(new Option(name,i));
   });
+  Island.names.slice(0,5).forEach((name,i)=>{fields['caps-'+i]=numeric('readings',name+'上限','cap'+i,3000);});
   for(const [key,name,max] of [['energy','體力 %',100],['heads','人數',6],['fail','失敗率 %',100]])
     fields[key]=numeric('readings',name,key,max);
   Island.names.forEach((name,i)=>{fields['gain'+i]=numeric('readings','+'+name,'gain'+i,500);});
@@ -80,15 +81,20 @@
     $('award').checked=false;
     for(const [id,input] of Object.entries(fields)) {
       if(id.startsWith('stats-')) input.value=data.stats[id.at(-1)]??'';
+      else if(id.startsWith('caps-')) input.value=data.caps[id.at(-1)]??'';
       else if(id.startsWith('gain')) input.value=data.gains[id.at(-1)]??'';
       else input.value=data[id]??'';
     }
-    ctx.strokeStyle='#00ffc3';ctx.lineWidth=2;
-    boxes.forEach(([l,t,w,h])=>ctx.strokeRect(l-1,t-1,w+2,h+2));
+    ctx.lineWidth=2;
+    boxes.forEach(([l,t,w,h,read])=>{
+      ctx.strokeStyle=read?'#00ffc3':'#ffc340';ctx.setLineDash(read?[]:[6,4]);
+      ctx.strokeRect(l-1,t-1,w+2,h+2);
+    });
+    ctx.setLineDash([]);
     $('stop').hidden=$('review').hidden=false;
     live.hidden=!stream;
     preview();
-    const mode=home?'育成主畫面':aligned?'已對齊能力欄':'未自動定位，請核對綠框';
+    const mode=home?'育成主畫面':aligned?'已對齊能力欄':'未自動定位，請核對框線';
     message((stream?'視窗分享中。':'截圖已載入。')+mode+'，讀到 '+data.stats.filter(v=>v!=null).length+
       ' / 6 項現值。'+(home?'進入遊戲的「訓練」後再讀取人數、增量和失敗率。':'請核對數字、人數及失敗率。'));
   }
@@ -178,7 +184,7 @@
     if(!patch) return;
     IslandReadings.apply(patch);
     const n=Object.keys(patch).length;
-    const target=sample?.home?'本回合':'本回合與'+Island.names[slot]+'訓練';
+    const target=sample?.home?'本回合':'本回合與'+Island.names[$('slot').value]+'訓練';
     message(n?'已套用 '+n+' 項到'+target+'。空欄保留原值。':'沒有可套用的數字，請調整範圍或手動輸入。');
   };
 })();

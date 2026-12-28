@@ -69,7 +69,7 @@ summary:hover,details[open]>summary {color:var(--mint)}
 .line:first-child {color:var(--muted);font-size:13px}
 .line .check {justify-content:center}
 .line input {text-align:center;padding-inline:2px}
-#stats .line {grid-template-columns:1fr repeat(3,minmax(0,1.2fr))}
+#stats .line {grid-template-columns:1fr repeat(4,minmax(0,1.2fr))}
 #log {max-height:420px;overflow:auto}
 .rule {display:grid;grid-template-columns:72px auto;align-items:baseline;padding:10px 0;border-top:1px solid var(--border)}
 .rule a {font-variant-numeric:tabular-nums}

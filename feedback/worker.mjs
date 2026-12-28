@@ -34,10 +34,11 @@ function capture(c) {
   const raw=numbers(c.raw,['energy','heads','fail','buildGap']);
   raw.stats=series(c.raw.stats);
   raw.gains=series(c.raw.gains);
+  if(c.raw.caps!=null) raw.caps=series(c.raw.caps,5);
   raw.mood=c.raw.mood==='best'?'best':null;
   check(Array.isArray(c.crop)&&c.crop.length===3&&c.crop.every(x=>Number.isFinite(x)&&x>=0&&x<=1));
   const reviewed=only(c.reviewed,['energy','heads','fail','buildGap','mood',
-    ...IslandIndices.flatMap(i=>['stats-'+i,'gain'+i])]);
+    ...IslandIndices.flatMap(i=>['stats-'+i,'gain'+i,...(i<5?['caps-'+i]:[])])]);
   for(const [k,v] of Object.entries(reviewed))
     check(typeof v==='string' && (k==='mood'?moods.includes(v):/^\d{0,5}$/.test(v)));
   if(c.frame!=null) {
@@ -63,6 +64,7 @@ function clean(r) {
   turn.phase=t.phase;turn.mood=t.mood;
   for(const key of ['race','required','overflow','outingTicket']) turn[key]=t[key]===true;
   for(const key of ['stats','targets','limits','facilities']) turn[key]=series(t[key]);
+  if(t.caps!=null) turn.caps=series(t.caps,5);
   check(Array.isArray(t.priority)&&t.priority.length===5);
   turn.priority=t.priority.map(x=>x===true);
   check(Array.isArray(t.trains)&&t.trains.length===5);
