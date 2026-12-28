@@ -35,6 +35,54 @@ with sync_playwright() as pw:
     assert result['buildGap']==221,result
     assert result['fail']==12 and result['mood']=='best',result
     print("Synthetic image passed",result)
+    # A movable two-line status panel with smaller cap values below the actual
+    # stats. The meter and status strip can move by different distances.
+    panels=page.evaluate("""() => {
+      const c=document.createElement('canvas');
+      c.width=720; c.height=1280;
+      const g=c.getContext('2d',{willReadFrequently:true});
+      function panel(y,barY,home,fill) {
+        g.fillStyle='white';g.fillRect(0,0,720,1280);
+        g.fillStyle='#6ab9b6';g.fillRect(26,y-26,668,26);
+        g.fillStyle='#4bb4ef';g.fillRect(230,barY-10,fill,20);
+        for(const [i,x] of [73,187,301,414,527,610].entries()) {
+          g.font='bold 28px Arial';g.fillStyle='#90512d';
+          g.fillText(String([139,141,117,117,108,300][i]),x,y+(i===5?36:25));
+          if(i<5) {
+            g.font='bold 18px Arial';
+            g.fillText('1875',x,y+47);
+          }
+        }
+        g.fillStyle='#773344';g.beginPath();g.arc(646,y-625,45,0,Math.PI*2);g.fill();
+        if(home) {
+          g.fillStyle='#8ab832';g.fillRect(50,y+150,140,36);
+          g.fillStyle='#3380ce';g.fillRect(250,y+150,220,36);
+          g.fillStyle='#54d7df';g.fillRect(535,y+150,128,36);
+        } else {
+          g.fillStyle='#ef8b1d';g.font='bold 26px Arial';g.fillText('+32',610,y-31);
+        }
+        return IslandVision.inspect(c);
+      }
+      return [panel(873,186,true,276),panel(901,214,true,138),panel(860,161,false,138)];
+    }""")
+    for i,panel in enumerate(panels):
+        assert panel['aligned'] and panel['home']==(i<2),panel
+        assert panel['data']['stats']==[139,141,117,117,108,300],panel
+        assert panel['data']['energy']==[100,50,50][i],panel
+        assert panel['boxes'][0][1]==[874,902,861][i],panel
+        if i<2:
+            assert panel['data']['heads'] is None and panel['data']['fail'] is None,panel
+            assert panel['data']['gains']==[None]*6 and len(panel['boxes'])==7,panel
+        else:
+            assert panel['data']['heads']==1 and panel['data']['gains'][5]==32,panel
+    print("Anchored status panel, title offsets, caps, meter and home/training modes passed")
+    missing=page.evaluate("""() => {
+      const c=document.createElement('canvas');c.width=720;c.height=1280;
+      const g=c.getContext('2d');
+      g.fillStyle='#69c9ed';g.fillRect(232,158,94,7);
+      return IslandVision.read(c);
+    }""")
+    assert missing['energy'] is None and missing['heads'] is None,missing
     errors = []
     page.on("pageerror",lambda exc: errors.append(str(exc)))
     page.goto((root/"island.html").as_uri())

@@ -40,6 +40,7 @@
   mood.innerHTML='幹勁<select id="read-mood"><option value="">未辨識</option><option value="best">絕佳</option><option value="good">佳</option><option value="normal">普通</option><option value="low">不佳</option><option value="bad">極差</option></select>';
   $('readings').append(mood);
   fields.mood=$('read-mood');
+  const trainingOnly=['heads','fail','buildGap',...Island.names.map((_,i)=>'gain'+i)];
   const live=document.createElement('button');
   live.className='btn btn-secondary';live.hidden=true;live.textContent='連續預覽';
   $('stop').before(live);
@@ -71,9 +72,11 @@
     const sw=scale*720, sh=scale*1280;
     discardSample();
     ctx.drawImage(src,(w-sw)*x,(h-sh)*y,sw,sh,0,0,720,1280);
-    const data=IslandVision.read(canvas);
+    const {data,boxes,home,aligned}=IslandVision.inspect(canvas);
     cleanCtx.drawImage(canvas,0,0);
-    sample={at:new Date().toISOString(),source:stream?'stream':'image',raw:data,crop:[x,y,size]};
+    sample={at:new Date().toISOString(),source:stream?'stream':'image',raw:data,crop:[x,y,size],home};
+    for(const id of trainingOnly) fields[id].closest('label').hidden=home;
+    $('slot').closest('label').hidden=$('award').closest('label').hidden=home;
     $('award').checked=false;
     for(const [id,input] of Object.entries(fields)) {
       if(id.startsWith('stats-')) input.value=data.stats[id.at(-1)]??'';
@@ -81,11 +84,13 @@
       else input.value=data[id]??'';
     }
     ctx.strokeStyle='#00ffc3';ctx.lineWidth=2;
-    IslandVision.boxes.forEach(box=>ctx.strokeRect(...box));
+    boxes.forEach(([l,t,w,h])=>ctx.strokeRect(l-1,t-1,w+2,h+2));
     $('stop').hidden=$('review').hidden=false;
     live.hidden=!stream;
     preview();
-    message((stream?'視窗分享中。':'截圖已載入。')+'讀到 '+data.stats.filter(v=>v!=null).length+' / 6 項現值，請核對數字、人數及失敗率。');
+    const mode=home?'育成主畫面':aligned?'已對齊能力欄':'未自動定位，請核對綠框';
+    message((stream?'視窗分享中。':'截圖已載入。')+mode+'，讀到 '+data.stats.filter(v=>v!=null).length+
+      ' / 6 項現值。'+(home?'進入遊戲的「訓練」後再讀取人數、增量和失敗率。':'請核對數字、人數及失敗率。'));
   }
   $('upload').onclick=()=>$('file').click();
   $('file').onchange=async e=>{
@@ -120,6 +125,7 @@
   function readings(validate=false) {
     const slot=$('slot').value, patch={};
     for(const [key,input] of Object.entries(fields)) {
+      if(sample?.home && trainingOnly.includes(key)) continue;
       if(validate ? !input.reportValidity() : !input.validity.valid) return;
       if(input.value==='') continue;
       if(key==='buildGap') {
@@ -138,6 +144,10 @@
   }
   function preview() {
     if($('review').hidden) return;
+    if(sample?.home) {
+      $('previewChoice').textContent='主畫面只讀取現值。請進入「訓練」比較各格收益。';
+      return;
+    }
     const patch=readings();
     const best=patch && IslandReadings.preview(patch);
     $('previewChoice').textContent=best && Object.keys(patch).length ?
@@ -168,6 +178,7 @@
     if(!patch) return;
     IslandReadings.apply(patch);
     const n=Object.keys(patch).length;
-    message(n?'已套用 '+n+' 項到本回合與'+Island.names[slot]+'訓練。空欄保留原值，其他增量需四項齊全才合計。':'沒有可套用的數字，請調整範圍或手動輸入。');
+    const target=sample?.home?'本回合':'本回合與'+Island.names[slot]+'訓練';
+    message(n?'已套用 '+n+' 項到'+target+'。空欄保留原值。':'沒有可套用的數字，請調整範圍或手動輸入。');
   };
 })();
